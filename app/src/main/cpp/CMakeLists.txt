@@ -20,6 +20,7 @@ add_library(
         poco_tree.cpp
         poco_runner.cpp
         poco_server.cpp
+        automation_runner.cpp
 )
 
 include_directories(

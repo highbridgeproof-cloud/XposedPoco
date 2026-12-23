@@ -1,6 +1,7 @@
 #include "poco_runner.hpp"
 #include "poco_tree.hpp"
 #include "poco_server.hpp"
+#include "automation_runner.hpp"
 #include "include/log.h"
 #include <BNM/Class.hpp>
 #include <BNM/Method.hpp>
@@ -31,6 +32,8 @@ void EventSystemUpdateHook(Il2CppObject* instance, MethodInfo* method) {
     if (g_originalUpdate != nullptr) {
         g_originalUpdate(instance, method);
     }
+    // 自動化タスクをUnityメインスレッド上で進める
+    XposedPoco::TickAutomationRunner();
 
     // PC から DUMP 要求が来たフレームだけツリーを取得する
     XposedPoco::RequestType requestType;
