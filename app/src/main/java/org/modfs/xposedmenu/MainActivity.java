@@ -87,7 +87,7 @@ public class MainActivity extends Activity {
 
         packageInput = createInput(
                 "Target package name",
-                "com.example.game"
+                "com.shogunstudios.poikatsuhakkosusumukun"
         );
 
         Button allowButton = new Button(this);

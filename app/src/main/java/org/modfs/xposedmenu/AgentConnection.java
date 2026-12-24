@@ -32,7 +32,9 @@ public final class AgentConnection {
     private boolean polling = false;
 
     private AgentConnection(Context context) {
-        this.context = context.getApplicationContext();
+        Context appContext = context.getApplicationContext();
+
+        this.context = appContext != null ? appContext : context;
         this.packageName = this.context.getPackageName();
 
         String name = android.app.Application.getProcessName();
@@ -50,22 +52,26 @@ public final class AgentConnection {
     }
 
     public static synchronized void start(Context context) {
+        if (context == null) {
+            Log.e(TAG, "start called with null Context");
+            return;
+        }
 
-        Log.i(
-                TAG,
-                "start called package=" + context.getPackageName()
-        );
+        Log.i(TAG, "start called package=" + context.getPackageName());
 
         if (instance != null) {
             Log.i(TAG, "Already started");
             return;
         }
 
-        instance = new AgentConnection(context);
-
-        Log.i(TAG, "AgentConnection instance created");
-
-        instance.connect();
+        try {
+            instance = new AgentConnection(context);
+            Log.i(TAG, "AgentConnection instance created");
+            instance.connect();
+        } catch (Throwable t) {
+            Log.e(TAG, "AgentConnection initialization failed", t);
+            instance = null;
+        }
     }
 
     private void connect() {

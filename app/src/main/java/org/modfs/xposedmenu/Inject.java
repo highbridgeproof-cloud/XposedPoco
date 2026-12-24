@@ -94,6 +94,12 @@ public class Inject extends XposedModule {
                 throw new IOException("Failed to rename temporary library");
             }
 
+            if (!soFile.setWritable(false, false)) {
+                throw new IOException(
+                        "Failed to remove write permission: " + soFile
+                );
+            }
+
             soFile.setReadable(true, true);
             soFile.setExecutable(true, true);
 
@@ -121,7 +127,12 @@ public class Inject extends XposedModule {
         String currentApp = param.getPackageName();
         if ("org.modfs.xposedmenu".equals(currentApp)) {
             return;
-        }       
+        } 
+        String TARGET_PACKAGE = "com.shogunstudios.poikatsuhakkosusumukun";
+        if (!TARGET_PACKAGE.equals(currentApp)) {
+            return;
+        }
+
         // 2. プロセス名も取得して、WebView などのシステムコンポーネントプロセスであれば完全に除外（スルー）する
         String processName = android.os.Build.VERSION.SDK_INT >= 28 ? android.app.Application.getProcessName() : "";
         
