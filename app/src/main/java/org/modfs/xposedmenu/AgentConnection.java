@@ -70,6 +70,7 @@ public final class AgentConnection {
 
     private void connect() {
         Intent intent = new Intent();
+
         intent.setClassName(
                 CONTROLLER_PACKAGE,
                 CONTROLLER_PACKAGE + ".TaskControllerService"
@@ -82,6 +83,18 @@ public final class AgentConnection {
         );
 
         Log.i(TAG, "bindService requested: " + bound);
+
+        if (!bound) {
+            Log.e(TAG, "Failed to bind Controller Service");
+
+            handlerThread.quitSafely();
+
+            synchronized (AgentConnection.class) {
+                if (instance == this) {
+                    instance = null;
+                }
+            }
+        }
     }
 
     private final ServiceConnection serviceConnection =

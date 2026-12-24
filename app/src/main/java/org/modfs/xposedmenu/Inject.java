@@ -2,16 +2,22 @@ package org.modfs.xposedmenu;
 
 import android.app.Application;
 import android.content.Context;
+import android.content.pm.ApplicationInfo;
 import android.os.Build;
+import android.os.Process;
 import android.util.Log;
 import androidx.annotation.NonNull;
 
 import java.io.File;
+import java.io.FileNotFoundException;
 import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.io.IOException;
 import java.lang.reflect.Method;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.Objects;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
 
 import io.github.libxposed.api.XposedModule;
 import io.github.libxposed.api.XposedModuleInterface;
@@ -19,11 +25,80 @@ import io.github.libxposed.api.XposedModuleInterface;
 public class Inject extends XposedModule {
 
    
-    private final String target_abi = Build.SUPPORTED_ABIS[0]; // 配列の最初の要素を取得
+    private String extractNativeLibrary(PackageLoadedParam param)
+            throws Exception {
 
-    // クラスローダーからリソースを取得するヘルパーメソッド
-    public static InputStream resourceStream(String name) {
-        return Objects.requireNonNull(Inject.class.getClassLoader()).getResourceAsStream(name);
+        ApplicationInfo moduleInfo = getModuleApplicationInfo();
+        ApplicationInfo targetInfo = param.getApplicationInfo();
+
+        File cacheDir = new File(targetInfo.dataDir, "cache");
+
+        if (!cacheDir.exists() && !cacheDir.mkdirs()) {
+            throw new IOException("Failed to create cache directory");
+        }
+
+        File soFile = new File(cacheDir, "libxposedmenu.so");
+        File tempFile = new File(cacheDir, "libxposedmenu.so.tmp");
+
+        try (ZipFile apk = new ZipFile(moduleInfo.sourceDir)) {
+
+            ZipEntry selectedEntry = null;
+
+            // 現在のプロセスの bitness に合う ABI を探す
+            boolean process64Bit = Process.is64Bit();
+
+            for (String abi : Build.SUPPORTED_ABIS) {
+                boolean abi64Bit =
+                        abi.equals("arm64-v8a")
+                        || abi.equals("x86_64");
+
+                if (abi64Bit != process64Bit) {
+                    continue;
+                }
+
+                String entryName =
+                        "lib/" + abi + "/libxposedmenu.so";
+
+                ZipEntry entry = apk.getEntry(entryName);
+
+                if (entry != null) {
+                    selectedEntry = entry;
+                    Log.i("XposedMenu", "Selected ABI: " + abi);
+                    break;
+                }
+            }
+
+            if (selectedEntry == null) {
+                throw new FileNotFoundException(
+                        "libxposedmenu.so not found for process ABI"
+                );
+            }
+
+            try (
+                InputStream in = apk.getInputStream(selectedEntry);
+                FileOutputStream out = new FileOutputStream(tempFile)
+            ) {
+                byte[] buffer = new byte[8192];
+                int length;
+
+                while ((length = in.read(buffer)) != -1) {
+                    out.write(buffer, 0, length);
+                }
+            }
+
+            if (soFile.exists() && !soFile.delete()) {
+                throw new IOException("Failed to replace old library");
+            }
+
+            if (!tempFile.renameTo(soFile)) {
+                throw new IOException("Failed to rename temporary library");
+            }
+
+            soFile.setReadable(true, true);
+            soFile.setExecutable(true, true);
+
+            return soFile.getAbsolutePath();
+        }
     }
 
     public Inject() {
@@ -57,51 +132,21 @@ public class Inject extends XposedModule {
         // 3. 多重ロードの防止（パッケージごとに管理するか、簡易的にフラグチェック）
         
         try {
-            // 【超重要】ハードコーディングを廃止し、取得した currentApp を使って動的にパスを生成
-            String pathname = "/data/user/0/" + currentApp + "/cache/libxposedmenu.so";
-            File soFile = new File(pathname);
+            String pathname = extractNativeLibrary(param);
 
-            // 2. モジュール（自分自身）のAPK内から指定ABIの .so を読み込む
-            InputStream soFileStream = resourceStream("lib/" + target_abi + "/libxposedmenu.so");
-            if (soFileStream == null) {
-                log(Log.INFO, "XposedMenu", "Error: libxposedmenu.so not found in resources for ABI: " + target_abi);
-                return;
-            }
-
-            // 3. ファイルの書き出し
-            byte[] soFileContent = new byte[soFileStream.available()];
-            int readBytes = soFileStream.read(soFileContent);
-            soFileStream.close();
-
-            // ディレクトリがなければ作成
-            File parent = soFile.getParentFile();
-            if (parent != null && !parent.exists()) {
-                parent.mkdirs();
-            }
-
-            if (!soFile.exists()) {
-                soFile.createNewFile();
-            }
-
-            FileOutputStream out = new FileOutputStream(soFile);
-            out.write(soFileContent, 0, readBytes);
-            out.close();
-
-            // 4. 正式なAPI 102のメソッド名である getDefaultClassLoader() を使用してクラスローダーを取得
             ClassLoader targetClassLoader = param.getDefaultClassLoader();
+
             if (targetClassLoader == null) {
-                log(Log.WARN, "XposedMenu", "Could not retrieve target ClassLoader for " + currentApp);
+                log(Log.WARN, "XposedMenu",
+                        "Could not retrieve target ClassLoader for " + currentApp);
                 return;
             }
-            
-            // 5. 対象アプリのClassLoaderを使って動的ロードを実行
-            /*
-            java.lang.reflect.Method nativeLoadMethod = Class.forName("java.lang.Runtime")
-                    .getDeclaredMethod("nativeLoad", String.class, ClassLoader.class);
-            nativeLoadMethod.setAccessible(true);
-            nativeLoadMethod.invoke(null, pathname, targetClassLoader);
-            */
+
             System.load(pathname);
+
+            log(Log.INFO, "XposedMenu",
+                    "Successfully loaded libxposedmenu.so: " + pathname);
+
             installApplicationAttachHook(currentApp);
 
             log(Log.INFO, "XposedMenu", "Successfully injected libxposedmenu.so into " + currentApp);
