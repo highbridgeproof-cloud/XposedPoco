@@ -128,18 +128,47 @@ public class Inject extends XposedModule {
             );
 
             hook(attach).intercept(chain -> {
-                Object result = chain.proceed();
-
-                Application application =
-                        (Application) chain.getThisObject();
-
-                AgentConnection.start(application);
 
                 log(
                         Log.INFO,
                         "XposedPoco",
-                        "Agent started for " + packageName
+                        "Application.attach BEFORE proceed"
                 );
+
+                Object result = chain.proceed();
+
+                log(
+                        Log.INFO,
+                        "XposedPoco",
+                        "Application.attach AFTER proceed"
+                );
+
+                Application application =
+                        (Application) chain.getThisObject();
+
+                log(
+                        Log.INFO,
+                        "XposedPoco",
+                        "Application instance="
+                                + application.getClass().getName()
+                );
+
+                try {
+                    AgentConnection.start(application);
+
+                    log(
+                            Log.INFO,
+                            "XposedPoco",
+                            "AgentConnection.start returned"
+                    );
+
+                } catch (Throwable t) {
+                    log(
+                            Log.ERROR,
+                            "XposedPoco",
+                            "AgentConnection.start failed: " + t
+                    );
+                }
 
                 return result;
             });

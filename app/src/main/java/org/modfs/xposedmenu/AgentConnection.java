@@ -50,11 +50,21 @@ public final class AgentConnection {
     }
 
     public static synchronized void start(Context context) {
+
+        Log.i(
+                TAG,
+                "start called package=" + context.getPackageName()
+        );
+
         if (instance != null) {
+            Log.i(TAG, "Already started");
             return;
         }
 
         instance = new AgentConnection(context);
+
+        Log.i(TAG, "AgentConnection instance created");
+
         instance.connect();
     }
 
@@ -81,6 +91,10 @@ public final class AgentConnection {
                         ComponentName name,
                         android.os.IBinder binder
                 ) {
+                    Log.i(
+                            TAG,
+                            "onServiceConnected: " + name.flattenToShortString()
+                    );
                     serviceMessenger = new Messenger(binder);
 
                     Message register = Message.obtain(
