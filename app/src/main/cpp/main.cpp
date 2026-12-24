@@ -28,51 +28,6 @@ static void OnPocoBnmLoaded() {
     // Unityメインスレッドのフックをインストール
     InstallPocoMainThreadHook();
 
-    // ==========================================
-    // AutomationRunner 動作確認用のテストタスク
-    // ==========================================
-    XposedPoco::AutomationTask task;
-    task.id = "test_001";
-    task.timeoutMs = 300000;
-
-    // 2. 10秒待機
-    task.steps.push_back({
-        XposedPoco::AutomationStep::Type::Wait,
-        "",
-        "",
-        10000
-    });
-
-    // 1. Button_Start をクリック
-    task.steps.push_back({
-        XposedPoco::AutomationStep::Type::ClickComponent,
-        "Button",
-        "Canvas/SafeArea/NextSceneButton",
-        0
-    });
-
-    // 2. 1秒待機
-    task.steps.push_back({
-        XposedPoco::AutomationStep::Type::Wait,
-        "",
-        "",
-        10000
-    });
-
-    // 3. Button_Next をクリック
-    task.steps.push_back({
-        XposedPoco::AutomationStep::Type::ClickComponent,
-        "Button",
-        "Canvas/SafeArea/DailyBonusUI/DailyBonusDialog/Bg/CloseButton",
-        0
-    });
-
-    // タスク登録
-    if (XposedPoco::SubmitAutomationTask(std::move(task))) {
-        LOGI("AUTOMATION test task submitted.");
-    } else {
-        LOGE("AUTOMATION test task submission failed.");
-    }
 }
 
 EGLBoolean (*old_eglSwapBuffers)(...);

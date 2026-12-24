@@ -1,5 +1,7 @@
 package org.modfs.xposedmenu;
 
+import android.app.Application;
+import android.content.Context;
 import android.os.Build;
 import android.util.Log;
 import androidx.annotation.NonNull;
@@ -7,6 +9,8 @@ import androidx.annotation.NonNull;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.lang.reflect.Method;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.Objects;
 
 import io.github.libxposed.api.XposedModule;
@@ -36,9 +40,13 @@ public class Inject extends XposedModule {
     public void onPackageLoaded(@NonNull PackageLoadedParam param) {
         super.onPackageLoaded(param);
 
+
+
         // 1. 動的に現在ロードされたパッケージ名を取得
         String currentApp = param.getPackageName();
-        
+        if ("org.modfs.xposedmenu".equals(currentApp)) {
+            return;
+        }       
         // 2. プロセス名も取得して、WebView などのシステムコンポーネントプロセスであれば完全に除外（スルー）する
         String processName = android.os.Build.VERSION.SDK_INT >= 28 ? android.app.Application.getProcessName() : "";
         
@@ -94,7 +102,7 @@ public class Inject extends XposedModule {
             nativeLoadMethod.invoke(null, pathname, targetClassLoader);
             */
             System.load(pathname);
-
+            installApplicationAttachHook(currentApp);
 
             log(Log.INFO, "XposedMenu", "Successfully injected libxposedmenu.so into " + currentApp);
 
@@ -103,6 +111,54 @@ public class Inject extends XposedModule {
             t.printStackTrace();
         }
         
+    }
+
+    private static final AtomicBoolean agentHookInstalled =
+            new AtomicBoolean(false);
+
+    private void installApplicationAttachHook(String packageName) {
+        if (!agentHookInstalled.compareAndSet(false, true)) {
+            return;
+        }
+
+        try {
+            Method attach = Application.class.getDeclaredMethod(
+                    "attach",
+                    Context.class
+            );
+
+            hook(attach).intercept(chain -> {
+                Object result = chain.proceed();
+
+                Application application =
+                        (Application) chain.getThisObject();
+
+                AgentConnection.start(application);
+
+                log(
+                        Log.INFO,
+                        "XposedPoco",
+                        "Agent started for " + packageName
+                );
+
+                return result;
+            });
+
+            log(
+                    Log.INFO,
+                    "XposedPoco",
+                    "Application.attach hook installed for " + packageName
+            );
+
+        } catch (Throwable t) {
+            agentHookInstalled.set(false);
+
+            log(
+                    Log.ERROR,
+                    "XposedPoco",
+                    "Failed to install Application.attach hook: " + t
+            );
+        }
     }
 
 }

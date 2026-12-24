@@ -21,6 +21,7 @@ add_library(
         poco_runner.cpp
         poco_server.cpp
         automation_runner.cpp
+        automation_jni.cpp
 )
 
 include_directories(
