@@ -19,7 +19,6 @@ struct RunningTask {
     AutomationTask task;
     std::size_t stepIndex = 0;
 
-    Clock::time_point startedAt;
     Clock::time_point deadline;
 
     // Wait 中でなければ nullopt
@@ -27,25 +26,79 @@ struct RunningTask {
 };
 
 std::mutex g_mutex;
+
 std::deque<AutomationTask> g_queue;
 std::optional<RunningTask> g_running;
+
+// Controller 側が取得する結果キュー
+std::deque<AutomationResult> g_results;
+
+void PushResultLocked(
+    const std::string& taskId,
+    AutomationStatus status,
+    std::size_t stepIndex,
+    const std::string& error
+) {
+    AutomationResult result;
+    result.taskId = taskId;
+    result.status = status;
+    result.stepIndex = stepIndex;
+    result.error = error;
+
+    g_results.emplace_back(std::move(result));
+
+    const char* statusName = "Failed";
+
+    switch (status) {
+        case AutomationStatus::Completed:
+            statusName = "Completed";
+            break;
+
+        case AutomationStatus::Failed:
+            statusName = "Failed";
+            break;
+
+        case AutomationStatus::Cancelled:
+            statusName = "Cancelled";
+            break;
+    }
+
+    LOGI(
+        "AUTOMATION result queued id=%s status=%s step=%zu",
+        taskId.c_str(),
+        statusName,
+        stepIndex
+    );
+}
 
 bool IsSuccessfulClickResult(const std::string& result) {
     // ClickComponent の成功レスポンスは {"ok":true,...}
     return result.find("\"ok\":true") != std::string::npos;
 }
 
-void LogTaskFailure(
-    const std::string& taskId,
-    std::size_t stepIndex,
-    const std::string& reason
-) {
+void FailRunningTaskLocked(const std::string& reason) {
+    if (!g_running.has_value()) {
+        return;
+    }
+
+    const std::string taskId = g_running->task.id;
+    const std::size_t stepIndex = g_running->stepIndex;
+
     LOGE(
         "AUTOMATION task failed id=%s step=%zu reason=%s",
         taskId.c_str(),
         stepIndex,
         reason.c_str()
     );
+
+    PushResultLocked(
+        taskId,
+        AutomationStatus::Failed,
+        stepIndex,
+        reason
+    );
+
+    g_running.reset();
 }
 
 } // namespace
@@ -92,8 +145,34 @@ bool SubmitAutomationTask(AutomationTask task) {
 void CancelAutomationTasks() {
     std::lock_guard<std::mutex> lock(g_mutex);
 
-    g_queue.clear();
-    g_running.reset();
+    // 待機中のタスクもキャンセル結果として通知
+    while (!g_queue.empty()) {
+        const std::string taskId = g_queue.front().id;
+
+        PushResultLocked(
+            taskId,
+            AutomationStatus::Cancelled,
+            0,
+            "cancelled before execution"
+        );
+
+        g_queue.pop_front();
+    }
+
+    // 実行中タスク
+    if (g_running.has_value()) {
+        const std::string taskId = g_running->task.id;
+        const std::size_t stepIndex = g_running->stepIndex;
+
+        PushResultLocked(
+            taskId,
+            AutomationStatus::Cancelled,
+            stepIndex,
+            "cancelled"
+        );
+
+        g_running.reset();
+    }
 
     LOGI("AUTOMATION tasks cancelled");
 }
@@ -121,7 +200,6 @@ void TickAutomationRunner() {
 
             RunningTask running;
             running.task = std::move(task);
-            running.startedAt = now;
             running.deadline =
                 now + std::chrono::milliseconds(
                     running.task.timeoutMs
@@ -140,13 +218,7 @@ void TickAutomationRunner() {
 
         // タスク全体のタイムアウト
         if (now >= running.deadline) {
-            LogTaskFailure(
-                running.task.id,
-                running.stepIndex,
-                "task timeout"
-            );
-
-            g_running.reset();
+            FailRunningTaskLocked("task timeout");
             return;
         }
 
@@ -162,9 +234,20 @@ void TickAutomationRunner() {
 
         // 全ステップ完了
         if (running.stepIndex >= running.task.steps.size()) {
+            const std::string completedTaskId = running.task.id;
+            const std::size_t completedSteps =
+                running.task.steps.size();
+
             LOGI(
                 "AUTOMATION task completed id=%s",
-                running.task.id.c_str()
+                completedTaskId.c_str()
+            );
+
+            PushResultLocked(
+                completedTaskId,
+                AutomationStatus::Completed,
+                completedSteps,
+                ""
             );
 
             g_running.reset();
@@ -181,7 +264,7 @@ void TickAutomationRunner() {
         return;
     }
 
-    // Unity API / BNM API を呼ぶ処理はロックの外で実行する。
+    // Wait ステップ
     if (step.type == AutomationStep::Type::Wait) {
         std::lock_guard<std::mutex> lock(g_mutex);
 
@@ -205,6 +288,7 @@ void TickAutomationRunner() {
         return;
     }
 
+    // ClickComponent ステップ
     if (step.type == AutomationStep::Type::ClickComponent) {
         LOGI(
             "AUTOMATION click id=%s step=%zu type=%s target=%s",
@@ -214,6 +298,7 @@ void TickAutomationRunner() {
             step.target.c_str()
         );
 
+        // Unity API / BNM API はロックの外で実行
         const std::string result =
             ClickComponent(step.componentType, step.target);
 
@@ -227,14 +312,26 @@ void TickAutomationRunner() {
         }
 
         if (!IsSuccessfulClickResult(result)) {
-            LogTaskFailure(taskId, stepIndex, result);
-            g_running.reset();
+            FailRunningTaskLocked(result);
             return;
         }
 
         ++g_running->stepIndex;
         return;
     }
+}
+
+bool TryPopAutomationResult(AutomationResult& result) {
+    std::lock_guard<std::mutex> lock(g_mutex);
+
+    if (g_results.empty()) {
+        return false;
+    }
+
+    result = std::move(g_results.front());
+    g_results.pop_front();
+
+    return true;
 }
 
 } // namespace XposedPoco

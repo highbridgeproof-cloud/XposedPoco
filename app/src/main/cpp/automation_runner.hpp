@@ -1,6 +1,7 @@
 
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -29,6 +30,24 @@ struct AutomationTask {
     std::vector<AutomationStep> steps;
 };
 
+enum class AutomationStatus {
+    Completed,
+    Failed,
+    Cancelled
+};
+
+struct AutomationResult {
+    std::string taskId;
+    AutomationStatus status = AutomationStatus::Failed;
+
+    // Completed: 完了したステップ数
+    // Failed / Cancelled: 対象となったステップ番号
+    std::size_t stepIndex = 0;
+
+    // Completed / Cancelled は通常空文字列
+    std::string error;
+};
+
 // Controller / JNI 側から呼び出す。
 // Unity メインスレッド以外から呼び出してよい。
 bool SubmitAutomationTask(AutomationTask task);
@@ -38,5 +57,9 @@ void CancelAutomationTasks();
 
 // Unity のメインスレッドから毎フレーム呼び出す。
 void TickAutomationRunner();
+
+// 完了・失敗・キャンセル結果を1件取得する。
+// 結果がなければ false。
+bool TryPopAutomationResult(AutomationResult& result);
 
 } // namespace XposedPoco

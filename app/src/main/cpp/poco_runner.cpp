@@ -34,6 +34,17 @@ void EventSystemUpdateHook(Il2CppObject* instance, MethodInfo* method) {
     }
     // 自動化タスクをUnityメインスレッド上で進める
     XposedPoco::TickAutomationRunner();
+    XposedPoco::AutomationResult result;
+
+    while (XposedPoco::TryPopAutomationResult(result)) {
+        LOGI(
+            "AUTOMATION RESULT RECEIVED id=%s status=%d step=%zu error=%s",
+            result.taskId.c_str(),
+            static_cast<int>(result.status),
+            result.stepIndex,
+            result.error.c_str()
+        );
+    }
 
     // PC から DUMP 要求が来たフレームだけツリーを取得する
     XposedPoco::RequestType requestType;
