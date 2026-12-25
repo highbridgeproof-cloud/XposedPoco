@@ -25,6 +25,7 @@ public class MainActivity extends Activity {
     private EditText packageInput;
     private EditText taskIdInput;
     private EditText targetInput;
+    private EditText targetInput2;
     private TextView statusView;
 
     private final Messenger uiMessenger = new Messenger(
@@ -104,6 +105,11 @@ public class MainActivity extends Activity {
                 "Canvas/SafeArea/NextSceneButton"
         );
 
+        targetInput2 = createInput(
+                "Second Button target path",
+                "Canvas/SafeArea/DailyBonusUI/DailyBonusDialog/Bg/CloseButton"
+        );
+
         Button submitButton = new Button(this);
         submitButton.setText("Send test task");
         submitButton.setOnClickListener(v -> submitTestTask());
@@ -126,6 +132,7 @@ public class MainActivity extends Activity {
 
         root.addView(taskIdInput);
         root.addView(targetInput);
+        root.addView(targetInput2);
 
         root.addView(
                 submitButton,
@@ -184,38 +191,58 @@ public class MainActivity extends Activity {
         String taskId =
                 taskIdInput.getText().toString().trim();
 
-        String target =
+        String target1 =
                 targetInput.getText().toString().trim();
+
+        String target2 =
+                targetInput2.getText().toString().trim();
 
         if (packageName.isEmpty()
                 || taskId.isEmpty()
-                || target.isEmpty()) {
-            appendStatus("Package, task ID and target are required");
-            return;
+                || target1.isEmpty()
+                || target2.isEmpty()) {
+                appendStatus("Package, task ID and targets are required");
+                return;
         }
 
         /*
-         * Step 0: Wait 1000ms
-         * Step 1: Click Button
-         */
+        * Step 0: Wait 1000ms
+        * Step 1: Click Button 1
+        * Step 2: Wait 2000ms
+        * Step 3: Click Button 2
+        * Step 4: Wait 1000ms
+        */
+
         int[] types = {
                 0, // Wait
-                1  // ClickComponent
+                1, // ClickComponent
+                0, // Wait
+                1, // ClickComponent
+                0  // Wait
         };
 
         String[] componentTypes = {
                 "",
-                "Button"
+                "Button",
+                "",
+                "Button",
+                ""
         };
 
         String[] targets = {
                 "",
-                target
+                target1,
+                "",
+                target2,
+                ""
         };
 
         int[] durationsMs = {
                 1000,
-                0
+                0,
+                2000,
+                0,
+                1000
         };
 
         Message message = Message.obtain(
@@ -264,8 +291,8 @@ public class MainActivity extends Activity {
 
         sendToService(message);
 
-        appendStatus("Submitting task: " + taskId);
-    }
+        appendStatus("Submitting 5-step task: " + taskId);
+        }
 
     private void handleServiceMessage(Message msg) {
         if (msg.what == IpcProtocol.MSG_UI_STATUS) {

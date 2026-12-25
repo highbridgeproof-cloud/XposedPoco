@@ -11,6 +11,17 @@
 #include <atomic>
 #include <string>
 
+#include <time.h>
+#include <stdint.h>
+
+static uint64_t GetMonotonicMs() {
+    struct timespec ts{};
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+
+    return static_cast<uint64_t>(ts.tv_sec) * 1000ULL
+         + static_cast<uint64_t>(ts.tv_nsec) / 1000000ULL;
+}
+
 namespace {
 
 constexpr char kRootName[] = "Canvas";
@@ -32,6 +43,15 @@ void EventSystemUpdateHook(Il2CppObject* instance, MethodInfo* method) {
     if (g_originalUpdate != nullptr) {
         g_originalUpdate(instance, method);
     }
+    static uint64_t lastUpdateLog = 0;
+    uint64_t now = GetMonotonicMs();
+
+    if (now - lastUpdateLog >= 1000) {
+        LOGI("EventSystem.Update heartbeat");
+        lastUpdateLog = now;
+    } 
+
+
     // 自動化タスクをUnityメインスレッド上で進める
     XposedPoco::TickAutomationRunner();
 
