@@ -12,9 +12,13 @@ import android.os.Messenger;
 import android.os.RemoteException;
 import android.util.Log;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.Set;
 
 public class TaskControllerService extends Service {
@@ -25,6 +29,7 @@ public class TaskControllerService extends Service {
 
     private final Map<String, AgentRecord> agents = new HashMap<>();
     private final Set<Messenger> uiClients = new HashSet<>();
+    private final List<DisplaySlot> displaySlots = new ArrayList<>();
 
     private Messenger serviceMessenger;
 
@@ -57,6 +62,7 @@ public class TaskControllerService extends Service {
         super.onCreate();
         serviceMessenger = new Messenger(handler);
         Log.i(TAG, "TaskControllerService created");
+        inspectVirtualDisplays();
     }
 
     @Override
@@ -417,4 +423,79 @@ public class TaskControllerService extends Service {
             );
         }
     }
+
+    private void inspectVirtualDisplays() {
+        new Thread(() -> {
+            try {               
+
+                RootShell.Result display = RootShell.exec(
+                        "dumpsys display",
+                        10000
+                );
+                List<Integer> displayIds = parseOverlayDisplayIds(display.output);
+                Log.i(TAG, "Overlay Display IDs: " + displayIds);
+                initializeDisplaySlots(displayIds);
+                /*
+                RootShell.Result config = RootShell.exec(
+                        "settings get global overlay_display_devices",
+                        5000
+                );
+
+                Log.i(TAG, "===== OVERLAY DISPLAY CONFIG =====");
+                Log.i(TAG, config.output);
+
+                Log.i(TAG, "===== DISPLAY DUMP =====");
+                Log.i(TAG, display.output);
+                */
+
+
+            } catch (Exception e) {
+                Log.e(TAG, "Display inspection failed", e);
+            }
+        }).start();
+    }
+
+    private List<Integer> parseOverlayDisplayIds(String dump) {
+        List<Integer> ids = new ArrayList<>();
+
+        Pattern pattern = Pattern.compile(
+                "displayId=(\\d+), uniqueId='overlay:\\d+'"
+        );
+
+        Matcher matcher = pattern.matcher(dump);
+
+        while (matcher.find()) {
+            int id = Integer.parseInt(matcher.group(1));
+
+            if (!ids.contains(id)) {
+                ids.add(id);
+            }
+        }
+
+        return ids;
+    }
+
+    private void initializeDisplaySlots(List<Integer> displayIds) {
+        displaySlots.clear();
+
+        for (int displayId : displayIds) {
+            displaySlots.add(new DisplaySlot(displayId));
+        }
+
+        Log.i(TAG, "Display slots initialized: " + displaySlots.size());
+
+        for (DisplaySlot slot : displaySlots) {
+            Log.i(TAG, "Display slot: id=" + slot.displayId
+                    + " busy=" + slot.busy);
+        }
+    } 
+    private DisplaySlot getFreeDisplaySlot() {
+        for (DisplaySlot slot : displaySlots) {
+            if (slot.isFree()) {
+                return slot;
+            }
+        }
+        return null;
+    }   
+
 }
