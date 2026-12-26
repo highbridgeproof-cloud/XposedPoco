@@ -39,22 +39,36 @@ std::atomic<bool> g_dumpComplete{false};
 // EventSystem.Update は Unity のメインスレッドで呼ばれる想定。
 // ツリー取得は毎フレーム行わず、Canvas が見つかるまで一定間隔で再試行する。
 void EventSystemUpdateHook(Il2CppObject* instance, MethodInfo* method) {
+    /*
+    static uint64_t lastEntryLog = 0;
+    static uint64_t lastExitLog = 0;
+
+    uint64_t now = GetMonotonicMs();
+
+    // original Updateに入る前
+    if (now - lastEntryLog >= 1000) {
+        LOGI("EventSystem.Update ENTER");
+        lastEntryLog = now;
+    }
+    */    
 
     if (g_originalUpdate != nullptr) {
         g_originalUpdate(instance, method);
     }
-    static uint64_t lastUpdateLog = 0;
-    uint64_t now = GetMonotonicMs();
+    /*
+    now = GetMonotonicMs();
 
-    if (now - lastUpdateLog >= 1000) {
-        LOGI("EventSystem.Update heartbeat");
-        lastUpdateLog = now;
-    } 
+    // original Updateから戻った後
+    if (now - lastExitLog >= 1000) {
+        LOGI("EventSystem.Update EXIT");
+        lastExitLog = now;
+    }
 
-
+    LOGI("Before TickAutomationRunner");
+    */
     // 自動化タスクをUnityメインスレッド上で進める
     XposedPoco::TickAutomationRunner();
-
+    //LOGI("After TickAutomationRunner");
     // PC から DUMP 要求が来たフレームだけツリーを取得する
     XposedPoco::RequestType requestType;
     std::string target;

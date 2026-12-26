@@ -14,6 +14,7 @@ import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.IOException;
 import java.lang.reflect.Method;
+import java.util.Arrays;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.Objects;
 import java.util.zip.ZipEntry;
@@ -23,6 +24,11 @@ import io.github.libxposed.api.XposedModule;
 import io.github.libxposed.api.XposedModuleInterface;
 
 public class Inject extends XposedModule {
+
+    private static final String[] TARGET_PACKAGES = {
+            "com.shogunstudios.poikatsuhakkosusumukun",
+            "com.shogunstudios.poikatsukinokonoko"
+    };
 
    
     private String extractNativeLibrary(PackageLoadedParam param)
@@ -127,11 +133,10 @@ public class Inject extends XposedModule {
         String currentApp = param.getPackageName();
         if ("org.modfs.xposedmenu".equals(currentApp)) {
             return;
-        } 
-        String TARGET_PACKAGE = "com.shogunstudios.poikatsuhakkosusumukun";
-        if (!TARGET_PACKAGE.equals(currentApp)) {
+        }     
+        if (!Arrays.asList(TARGET_PACKAGES).contains(currentApp)) {
             return;
-        }
+        }    
 
         // 2. プロセス名も取得して、WebView などのシステムコンポーネントプロセスであれば完全に除外（スルー）する
         String processName = android.os.Build.VERSION.SDK_INT >= 28 ? android.app.Application.getProcessName() : "";
@@ -201,6 +206,7 @@ public class Inject extends XposedModule {
 
                 Application application =
                         (Application) chain.getThisObject();
+                installUnityFocusHook(application, packageName);        
 
                 log(
                         Log.INFO,
@@ -242,6 +248,69 @@ public class Inject extends XposedModule {
                     Log.ERROR,
                     "XposedPoco",
                     "Failed to install Application.attach hook: " + t
+            );
+        }
+    }
+
+    private static final AtomicBoolean unityFocusHookInstalled =
+        new AtomicBoolean(false);
+
+    private void installUnityFocusHook(
+            Application application,
+            String packageName) {
+
+        if (!unityFocusHookInstalled.compareAndSet(false, true)) {
+            return;
+        }
+
+        try {
+            ClassLoader classLoader = application.getClassLoader();
+
+            Class<?> unityPlayerClass = Class.forName(
+                    "com.unity3d.player.UnityPlayer",
+                    false,
+                    classLoader
+            );
+
+            Method focusMethod = unityPlayerClass.getDeclaredMethod(
+                    "windowFocusChanged",
+                    boolean.class
+            );
+
+            hook(focusMethod).intercept(chain -> {
+
+                boolean hasFocus = (boolean) chain.getArg(0);
+
+                if (!hasFocus) {
+                    log(
+                            Log.WARN,
+                            "XposedPoco",
+                            "Unity focus LOST -> forcing TRUE: "
+                                    + packageName
+                    );
+
+                    return chain.proceed(new Object[]{true});
+                }
+
+                return chain.proceed();
+            });
+
+            log(
+                    Log.INFO,
+                    "XposedPoco",
+                    "UnityPlayer.windowFocusChanged hook installed: "
+                            + packageName
+            );
+
+        } catch (Throwable t) {
+
+            unityFocusHookInstalled.set(false);
+
+            log(
+                    Log.ERROR,
+                    "XposedPoco",
+                    "Failed to install Unity focus hook: "
+                            + packageName + " " + t
             );
         }
     }

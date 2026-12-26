@@ -92,7 +92,7 @@ public class MainActivity extends Activity {
         );
 
         Button allowButton = new Button(this);
-        allowButton.setText("Set allowed package");
+        allowButton.setText("Add allowed package");
         allowButton.setOnClickListener(v -> setAllowedPackage());
 
         taskIdInput = createInput(

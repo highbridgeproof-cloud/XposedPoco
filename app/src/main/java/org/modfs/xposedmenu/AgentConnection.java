@@ -10,6 +10,7 @@ import android.os.HandlerThread;
 import android.os.Message;
 import android.os.Messenger;
 import android.os.RemoteException;
+import android.os.SystemClock;
 import android.util.Log;
 
 public final class AgentConnection {
@@ -240,6 +241,8 @@ public final class AgentConnection {
         handler.post(pollRunnable);
     }
 
+    private long lastHeartbeat = 0;
+
     private final Runnable pollRunnable = new Runnable() {
         @Override
         public void run() {
@@ -248,6 +251,14 @@ public final class AgentConnection {
             }
 
             String[] result = NativeAutomation.nativePollResult();
+            /*
+            long now = SystemClock.elapsedRealtime();
+
+            if (now - lastHeartbeat >= 1000) {
+                Log.i(TAG, "AgentConnection heartbeat");
+                lastHeartbeat = now;
+            }
+            */
 
             if (result != null && result.length >= 4) {
                 sendResult(result);

@@ -21,6 +21,7 @@ public class TaskControllerService extends Service {
     private static final String TAG = "XposedPocoController";
     private static final String PREFS = "controller";
     private static final String KEY_ALLOWED_PACKAGE = "allowed_package";
+    private static final String KEY_ALLOWED_PACKAGES = "allowed_packages";
 
     private final Map<String, AgentRecord> agents = new HashMap<>();
     private final Set<Messenger> uiClients = new HashSet<>();
@@ -86,17 +87,14 @@ public class TaskControllerService extends Service {
             case IpcProtocol.MSG_SET_ALLOWED_PACKAGE:
                 if (!isControllerProcess(msg)) return;
 
-                String allowedPackage =
-                        msg.getData().getString(IpcProtocol.KEY_PACKAGE, "").trim();
+                String packageName =
+                        msg.getData().getString(
+                                IpcProtocol.KEY_PACKAGE,
+                                ""
+                        ).trim();
 
-                if (!allowedPackage.isEmpty()) {
-                    getPreferences()
-                            .edit()
-                            .putString(KEY_ALLOWED_PACKAGE, allowedPackage)
-                            .apply();
-
-                    Log.i(TAG, "Allowed package set: " + allowedPackage);
-                    sendStatus("Allowed package: " + allowedPackage);
+                if (!packageName.isEmpty()) {
+                    addAllowedPackage(packageName);
                 }
                 break;
 
@@ -128,6 +126,57 @@ public class TaskControllerService extends Service {
         return getSharedPreferences(PREFS, MODE_PRIVATE);
     }
 
+    private Set<String> getAllowedPackages() {
+        SharedPreferences prefs = getPreferences();
+
+        Set<String> stored = prefs.getStringSet(
+                KEY_ALLOWED_PACKAGES,
+                null
+        );
+
+        if (stored != null) {
+            return new HashSet<>(stored);
+        }
+
+        // 旧バージョンの単一パッケージ設定を移行
+        Set<String> migrated = new HashSet<>();
+
+        String legacyPackage = prefs.getString(
+                KEY_ALLOWED_PACKAGE,
+                ""
+        );
+
+        if (!legacyPackage.isEmpty()) {
+            migrated.add(legacyPackage);
+        }
+
+        return migrated;
+    }
+
+    private void addAllowedPackage(String packageName) {
+        if (packageName == null || packageName.trim().isEmpty()) {
+            return;
+        }
+
+        packageName = packageName.trim();
+
+        Set<String> allowedPackages = getAllowedPackages();
+
+        if (!allowedPackages.add(packageName)) {
+            sendStatus("Package already allowed: " + packageName);
+            return;
+        }
+
+        getPreferences()
+                .edit()
+                .putStringSet(KEY_ALLOWED_PACKAGES, allowedPackages)
+                .apply();
+
+        Log.i(TAG, "Allowed package added: " + packageName);
+
+        sendStatus("Allowed package added: " + packageName);
+    }    
+
     private boolean isControllerProcess(Message msg) {
         return msg.sendingUid == android.os.Process.myUid();
     }
@@ -137,10 +186,14 @@ public class TaskControllerService extends Service {
             return false;
         }
 
-        String allowedPackage = getPreferences()
-                .getString(KEY_ALLOWED_PACKAGE, "");
+        Set<String> allowedPackages = getAllowedPackages();
 
-        if (!claimedPackage.equals(allowedPackage)) {
+        if (!allowedPackages.contains(claimedPackage)) {
+            Log.w(
+                    TAG,
+                    "Agent package is not in allowlist: " + claimedPackage
+                            + " allowed=" + allowedPackages
+            );
             return false;
         }
 
@@ -148,6 +201,7 @@ public class TaskControllerService extends Service {
                 getPackageManager().getPackagesForUid(uid);
 
         if (packages == null) {
+            Log.w(TAG, "No packages found for UID: " + uid);
             return false;
         }
 
@@ -156,6 +210,13 @@ public class TaskControllerService extends Service {
                 return true;
             }
         }
+
+        Log.w(
+                TAG,
+                "Agent UID/package mismatch: uid=" + uid
+                        + " claimed=" + claimedPackage
+                        + " actual=" + java.util.Arrays.toString(packages)
+        );
 
         return false;
     }
@@ -340,14 +401,13 @@ public class TaskControllerService extends Service {
     }
 
     private void sendCurrentStatus() {
-        String allowedPackage = getPreferences()
-                .getString(KEY_ALLOWED_PACKAGE, "");
+        Set<String> allowedPackages = getAllowedPackages();
 
         sendStatus(
-                "Allowed package: "
-                        + (allowedPackage.isEmpty()
+                "Allowed packages: "
+                        + (allowedPackages.isEmpty()
                         ? "(not set)"
-                        : allowedPackage)
+                        : allowedPackages)
         );
 
         for (AgentRecord agent : agents.values()) {
