@@ -216,6 +216,7 @@ public final class AgentConnection {
         }
 
         if (!accepted) {
+            sendFailureResult(taskId, "Native task submission rejected");
             serviceMessengerForResult = null;
             sendStatus(
                     msg.replyTo,
