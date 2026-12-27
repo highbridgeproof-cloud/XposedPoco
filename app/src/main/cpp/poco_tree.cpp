@@ -982,7 +982,7 @@ std::string DumpClickableObjects() {
         first = false;
 
         json += "{\"name\":\"" + EscapeJson(object.name) +
-            "\\",\\"path\\":\\"" + EscapeJson(object.path) +
+            "\",\"path\":\"" + EscapeJson(object.path) +
             "\",\"active\":true,\"visible\":" +
             std::string(object.visible ? "true" : "false") +
             ",\"clickable\":true,\"componentTypes\":[";
