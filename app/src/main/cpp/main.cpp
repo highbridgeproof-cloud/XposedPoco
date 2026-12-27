@@ -141,6 +141,7 @@ void *hack_thread(void *) {
                 }
                 if (!g_il2cppElf.isValid()) {
                     LOGI("createWithPath failed");
+                    XposedPoco::SetNativeBnmState(-1);
                     return nullptr; // hack_thread が void* を返す場合
                 }
                 g_il2cppBaseMap.startAddress = g_il2cppElf.base();
@@ -182,9 +183,13 @@ void *hack_thread(void *) {
                     LOGE("BNM initialization failed: OnLoaded callback not completed.");
                 }
             } else {
+                XposedPoco::SetNativeBnmState(-1);
                 LOGE("Error: Global JNIEnv not found. Could not initialize BNM!");
             }
         }
+    } else {
+        XposedPoco::SetNativeBnmState(-1);
+        LOGE("libil2cpp.so was not found; native initialization failed.");
     }
 
     uintptr_t nativeInjectEventAddr = 0;
