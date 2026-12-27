@@ -21,4 +21,6 @@ public final class NativeAutomation {
     // [taskId, status, stepIndex, error]
     // 結果がなければ null
     static native String[] nativePollResult();
+
+    static native int nativeGetInitializationState();
 }
