@@ -13,6 +13,8 @@ public final class IpcProtocol {
     public static final int MSG_AGENT_REGISTER = 10;
     public static final int MSG_AGENT_RESULT = 11;
     public static final int MSG_AGENT_STATUS = 12;
+    public static final int MSG_AGENT_READY = 13;
+    public static final int MSG_AGENT_INIT_FAILED = 14;
 
     // Controller Service -> Agent
     public static final int MSG_AGENT_REGISTERED = 20;
