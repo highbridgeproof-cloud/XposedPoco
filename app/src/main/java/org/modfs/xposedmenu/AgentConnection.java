@@ -200,9 +200,13 @@ public final class AgentConnection {
                 || types.length != targets.length
                 || types.length != durationsMs.length) {
 
-            sendStatus(msg.replyTo, "Invalid task data: " + taskId);
+            serviceMessengerForResult = msg.replyTo;
+            sendFailureResult(taskId, "Invalid task data");
             return;
         }
+
+        // 結果送信先は Controller Service の Messenger
+        serviceMessengerForResult = msg.replyTo;
 
         boolean accepted = NativeAutomation.nativeSubmitTask(
                 taskId,
@@ -214,6 +218,7 @@ public final class AgentConnection {
         );
 
         if (!accepted) {
+            serviceMessengerForResult = null;
             sendStatus(
                     msg.replyTo,
                     "Native task submission rejected: " + taskId
@@ -221,13 +226,42 @@ public final class AgentConnection {
             return;
         }
 
-        // 結果送信先は Controller Service の Messenger
-        serviceMessengerForResult = msg.replyTo;
+        
 
         sendStatus(
                 msg.replyTo,
                 "Task accepted by native runner: " + taskId
         );
+    }
+
+    private void sendFailureResult(String taskId, String error) {
+        Messenger destination = serviceMessengerForResult;
+
+        if (destination == null) {
+            Log.e(TAG, "Cannot report task failure: no destination");
+            return;
+        }
+
+        Message message = Message.obtain(
+                null,
+                IpcProtocol.MSG_AGENT_RESULT
+        );
+
+        Bundle data = new Bundle();
+
+        data.putString(IpcProtocol.KEY_PACKAGE, packageName);
+        data.putString(IpcProtocol.KEY_TASK_ID, taskId);
+        data.putInt(IpcProtocol.KEY_STATUS, -1);
+        data.putInt(IpcProtocol.KEY_STEP_INDEX, 0);
+        data.putString(IpcProtocol.KEY_ERROR, error);
+
+        message.setData(data);
+
+        try {
+            destination.send(message);
+        } catch (RemoteException e) {
+            Log.e(TAG, "Failed to report task failure", e);
+        }
     }
 
     private Messenger serviceMessengerForResult;

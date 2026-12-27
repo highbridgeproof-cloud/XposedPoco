@@ -5,6 +5,7 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.os.Binder;
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Message;
@@ -12,11 +13,14 @@ import android.os.Messenger;
 import android.os.RemoteException;
 import android.util.Log;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.Queue;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.Set;
@@ -30,6 +34,10 @@ public class TaskControllerService extends Service {
     private final Map<String, AgentRecord> agents = new HashMap<>();
     private final Set<Messenger> uiClients = new HashSet<>();
     private final List<DisplaySlot> displaySlots = new ArrayList<>();
+    private final Queue<QueuedTask> taskQueue = new ArrayDeque<>();
+    private final Map<String, DisplaySlot> activeTasks = new HashMap<>();
+    private final Map<String, QueuedTask> pendingTasks = new HashMap<>();
+    private static final long AGENT_WAIT_TIMEOUT_MS = 30000;
 
     private Messenger serviceMessenger;
 
@@ -274,45 +282,277 @@ public class TaskControllerService extends Service {
         sendStatus(
                 "Agent connected: " + packageName + " (" + processName + ")"
         );
+        dispatchWaitingTask(packageName, record);
     }
 
     private void submitTaskToAgent(Message msg) {
-        String packageName =
-                msg.getData().getString(IpcProtocol.KEY_PACKAGE, "");
+        QueuedTask task = new QueuedTask(msg.getData());
 
-        AgentRecord agent = agents.get(packageName);
-
-        if (agent == null) {
-            sendStatus("Agent is not connected: " + packageName);
+        if (task.packageName.isEmpty() || task.taskId.isEmpty()) {
+            sendStatus("Invalid task: package or taskId is empty");
             return;
         }
 
+        if (!task.packageName.matches("[A-Za-z0-9_.]+")) {
+            sendStatus("Invalid package name: " + task.packageName);
+            return;
+        }
+
+        if (activeTasks.containsKey(task.taskId)
+                || pendingTasks.containsKey(task.taskId)
+                || containsQueuedTask(task.taskId)) {
+            sendStatus("Duplicate taskId: " + task.taskId);
+            return;
+        }
+
+        taskQueue.add(task);
+
+        Log.i(TAG,
+                "Task queued id=" + task.taskId
+                        + " package=" + task.packageName
+                        + " queueSize=" + taskQueue.size()
+        );
+
+        sendStatus("Task queued: " + task.taskId);
+
+        scheduleNextTasks();
+    }
+
+    
+    private boolean containsQueuedTask(String taskId) {
+        for (QueuedTask task : taskQueue) {
+            if (task.taskId.equals(taskId)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+    private void scheduleNextTasks() {
+        while (true) {
+            DisplaySlot slot = getFreeDisplaySlot();
+
+            if (slot == null) {
+                Log.i(TAG, "No free display slot");
+                return;
+            }
+
+            QueuedTask task = pollRunnableTask();
+
+            if (task == null) {
+                return;
+            }
+
+            slot.assign(task.packageName, task.taskId);
+
+            activeTasks.put(task.taskId, slot);
+            pendingTasks.put(task.taskId, task);
+
+            // Agent登録待ち状態にする。
+            // アプリ起動直後にAgentが登録される可能性があるため、
+            // rootコマンド実行前に状態を変更しておく。
+            slot.state = DisplaySlot.State.WAITING_AGENT;
+
+            Log.i(TAG,
+                    "Task assigned id=" + task.taskId
+                            + " package=" + task.packageName
+                            + " display=" + slot.displayId
+            );
+
+            launchTask(task, slot);
+        }
+    }
+
+    private QueuedTask pollRunnableTask() {
+        Iterator<QueuedTask> iterator = taskQueue.iterator();
+
+        while (iterator.hasNext()) {
+            QueuedTask task = iterator.next();
+
+            if (isPackageActive(task.packageName)) {
+                continue;
+            }
+
+            iterator.remove();
+            return task;
+        }
+
+        return null;
+    }
+
+    private boolean isPackageActive(String packageName) {
+        for (DisplaySlot slot : displaySlots) {
+            if (slot.isBusy()
+                    && packageName.equals(slot.packageName)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+    private void launchTask(QueuedTask task, DisplaySlot slot) {
+        new Thread(() -> {
+            boolean success = false;
+            String output = "";
+
+            try {
+                String stopCommand =
+                        "am force-stop " + task.packageName;
+
+                RootShell.Result stopResult =
+                        RootShell.exec(stopCommand, 10000);
+
+                if (!stopResult.isSuccess()) {
+                    throw new RuntimeException(
+                            "force-stop failed: " + stopResult.output
+                    );
+                }
+
+                String startCommand =
+                        "am start --display " + slot.displayId
+                                + " -a android.intent.action.MAIN"
+                                + " -c android.intent.category.LAUNCHER"
+                                + " -p " + task.packageName;
+
+                RootShell.Result startResult =
+                        RootShell.exec(startCommand, 15000);
+
+                output = startResult.output;
+
+                if (!startResult.isSuccess()
+                        || output.contains("Error:")) {
+                    throw new RuntimeException(
+                            "App launch failed: " + output
+                    );
+                }
+
+                success = true;
+
+            } catch (Exception e) {
+                output = e.toString();
+                Log.e(TAG, "Task launch failed: " + task.taskId, e);
+            }
+
+            final boolean launchSuccess = success;
+            final String launchOutput = output;
+
+            handler.post(() -> {
+                DisplaySlot current = activeTasks.get(task.taskId);
+
+                // すでに別の処理で解放されていた場合は何もしない
+                if (current != slot) {
+                    return;
+                }
+
+                if (!launchSuccess) {
+                    sendStatus(
+                            "App launch failed: " + task.packageName
+                                    + " / " + launchOutput
+                    );
+
+                    finishTask(task.taskId, false);
+                    return;
+                }
+
+                Log.i(TAG,
+                        "App launch command completed task=" + task.taskId
+                                + " display=" + slot.displayId
+                );
+
+                sendStatus(
+                        "Waiting for Agent: " + task.packageName
+                                + " display=" + slot.displayId
+                );
+
+                handler.postDelayed(() -> {
+                    DisplaySlot waiting = activeTasks.get(task.taskId);
+
+                    if (waiting == slot
+                            && slot.state == DisplaySlot.State.WAITING_AGENT) {
+                        sendStatus(
+                                "Agent registration timeout: "
+                                        + task.packageName
+                        );
+
+                        finishTask(task.taskId, false);
+                    }
+                }, AGENT_WAIT_TIMEOUT_MS);
+            });
+        }, "Launch-" + task.taskId).start();
+    }
+    private void dispatchWaitingTask(
+            String packageName,
+            AgentRecord agent
+    ) {
+        for (DisplaySlot slot : displaySlots) {
+            if (slot.state != DisplaySlot.State.WAITING_AGENT
+                    || !packageName.equals(slot.packageName)) {
+                continue;
+            }
+
+            QueuedTask task = pendingTasks.get(slot.taskId);
+
+            if (task == null) {
+                Log.e(TAG,
+                        "Pending task not found: " + slot.taskId
+                );
+                finishTask(slot.taskId, false);
+                return;
+            }
+
+            sendTaskToAgent(task, slot, agent);
+            return;
+        }
+
+        Log.i(TAG,
+                "Agent registered without waiting task: " + packageName
+        );
+    }
+
+    private void sendTaskToAgent(
+            QueuedTask task,
+            DisplaySlot slot,
+            AgentRecord agent
+    ) {
         try {
             Message taskMessage = Message.obtain(
                     null,
                     IpcProtocol.MSG_AGENT_SUBMIT_TASK
             );
 
-            taskMessage.setData(msg.getData());
+            taskMessage.setData(new Bundle(task.data));
             taskMessage.replyTo = serviceMessenger;
 
             agent.messenger.send(taskMessage);
 
-            String taskId =
-                    msg.getData().getString(IpcProtocol.KEY_TASK_ID, "");
+            slot.state = DisplaySlot.State.RUNNING;
 
-            sendStatus("Task sent: " + taskId);
+            Log.i(TAG,
+                    "Task dispatched id=" + task.taskId
+                            + " package=" + task.packageName
+                            + " display=" + slot.displayId
+            );
+
+            sendStatus("Task started: " + task.taskId);
 
         } catch (RemoteException e) {
-            agents.remove(packageName);
-            Log.e(TAG, "Failed to send task", e);
-            sendStatus("Failed to send task: " + e.getMessage());
+            Log.e(TAG,
+                    "Failed to dispatch task: " + task.taskId, e
+            );
+
+            agents.remove(task.packageName);
+            finishTask(task.taskId, false);
         }
     }
 
     private void receiveAgentResult(Message msg) {
-        String packageName =
-                msg.getData().getString(IpcProtocol.KEY_PACKAGE, "");
+        String packageName = msg.getData().getString(
+                IpcProtocol.KEY_PACKAGE, ""
+        );
+
+        String taskId = msg.getData().getString(
+                IpcProtocol.KEY_TASK_ID, ""
+        );
 
         AgentRecord agent = agents.get(packageName);
 
@@ -321,41 +561,116 @@ public class TaskControllerService extends Service {
             return;
         }
 
-        String taskId =
-                msg.getData().getString(IpcProtocol.KEY_TASK_ID, "");
+        DisplaySlot slot = activeTasks.get(taskId);
 
-        int status =
-                msg.getData().getInt(IpcProtocol.KEY_STATUS, -1);
+        if (slot == null
+                || !packageName.equals(slot.packageName)) {
+            Log.w(TAG,
+                    "Rejected result for unknown task: " + taskId
+            );
+            return;
+        }
 
-        int stepIndex =
-                msg.getData().getInt(IpcProtocol.KEY_STEP_INDEX, 0);
+        int status = msg.getData().getInt(
+                IpcProtocol.KEY_STATUS, -1
+        );
 
-        String error =
-                msg.getData().getString(IpcProtocol.KEY_ERROR, "");
+        int stepIndex = msg.getData().getInt(
+                IpcProtocol.KEY_STEP_INDEX, 0
+        );
 
-        Log.i(
-                TAG,
+        String error = msg.getData().getString(
+                IpcProtocol.KEY_ERROR, ""
+        );
+
+        Log.i(TAG,
                 "Task result id=" + taskId
                         + " status=" + status
                         + " step=" + stepIndex
                         + " error=" + error
         );
 
-        for (Messenger client : uiClients) {
+        // UIへ結果を転送
+        for (Messenger client : new ArrayList<>(uiClients)) {
             try {
                 Message result = Message.obtain(
                         null,
                         IpcProtocol.MSG_UI_RESULT
                 );
 
-                result.setData(msg.getData());
+                result.setData(new Bundle(msg.getData()));
                 client.send(result);
 
             } catch (RemoteException e) {
                 uiClients.remove(client);
-                break;
             }
         }
+
+        // 結果を受信したのでアプリを終了してDisplayを解放
+        finishTask(taskId, true);
+    }
+
+    private void finishTask(String taskId, boolean stopApp) {
+        DisplaySlot slot = activeTasks.get(taskId);
+
+        if (slot == null) {
+            return;
+        }
+
+        String packageName = slot.packageName;
+
+        slot.state = DisplaySlot.State.STOPPING;
+
+        Log.i(TAG,
+                "Finishing task id=" + taskId
+                        + " package=" + packageName
+                        + " display=" + slot.displayId
+        );
+
+        if (!stopApp) {
+            sendStatus("Task failed: " + taskId);
+        }
+
+        new Thread(() -> {
+            if (stopApp) {
+                try {
+                    RootShell.Result result = RootShell.exec(
+                            "am force-stop " + packageName,
+                            10000
+                    );
+
+                    if (!result.isSuccess()) {
+                        Log.e(TAG,
+                                "force-stop failed: " + result.output
+                        );
+                    }
+                } catch (Exception e) {
+                    Log.e(TAG, "force-stop exception", e);
+                }
+            }
+
+            handler.post(() -> {
+                // 途中で別タスクに変わっていないか確認
+                if (activeTasks.get(taskId) != slot) {
+                    return;
+                }
+
+                agents.remove(packageName);
+                pendingTasks.remove(taskId);
+                activeTasks.remove(taskId);
+
+                slot.release();
+
+                Log.i(TAG,
+                        "Display released id=" + slot.displayId
+                                + " task=" + taskId
+                );
+
+                sendStatus("Task finished: " + taskId);
+
+                scheduleNextTasks();
+            });
+        }, "Finish-" + taskId).start();
     }
 
     private void receiveAgentStatus(Message msg) {
@@ -434,7 +749,10 @@ public class TaskControllerService extends Service {
                 );
                 List<Integer> displayIds = parseOverlayDisplayIds(display.output);
                 Log.i(TAG, "Overlay Display IDs: " + displayIds);
-                initializeDisplaySlots(displayIds);
+                handler.post(() -> {
+                    initializeDisplaySlots(displayIds);
+                    scheduleNextTasks();
+                });
                 /*
                 RootShell.Result config = RootShell.exec(
                         "settings get global overlay_display_devices",
@@ -486,7 +804,7 @@ public class TaskControllerService extends Service {
 
         for (DisplaySlot slot : displaySlots) {
             Log.i(TAG, "Display slot: id=" + slot.displayId
-                    + " busy=" + slot.busy);
+                    + " busy=" + slot.isBusy());
         }
     } 
     private DisplaySlot getFreeDisplaySlot() {
@@ -497,5 +815,20 @@ public class TaskControllerService extends Service {
         }
         return null;
     }   
+    private static final class QueuedTask {
+        final String packageName;
+        final String taskId;
+        final Bundle data;
+
+        QueuedTask(Bundle source) {
+            data = new Bundle(source);
+            packageName = data.getString(
+                    IpcProtocol.KEY_PACKAGE, ""
+            );
+            taskId = data.getString(
+                    IpcProtocol.KEY_TASK_ID, ""
+            );
+        }
+    }
 
 }

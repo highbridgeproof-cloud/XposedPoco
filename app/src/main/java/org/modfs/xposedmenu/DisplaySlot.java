@@ -1,30 +1,42 @@
+
 package org.modfs.xposedmenu;
 
 public class DisplaySlot {
+    public enum State {
+        FREE,
+        LAUNCHING,
+        WAITING_AGENT,
+        RUNNING,
+        STOPPING
+    }
+
     public final int displayId;
 
     public String packageName;
     public String taskId;
-    public boolean busy;
+    public State state = State.FREE;
 
     public DisplaySlot(int displayId) {
         this.displayId = displayId;
-        this.busy = false;
     }
 
     public boolean isFree() {
-        return !busy;
+        return state == State.FREE;
+    }
+
+    public boolean isBusy() {
+        return state != State.FREE;
     }
 
     public void assign(String packageName, String taskId) {
         this.packageName = packageName;
         this.taskId = taskId;
-        this.busy = true;
+        this.state = State.LAUNCHING;
     }
 
     public void release() {
-        this.packageName = null;
-        this.taskId = null;
-        this.busy = false;
+        packageName = null;
+        taskId = null;
+        state = State.FREE;
     }
 }
