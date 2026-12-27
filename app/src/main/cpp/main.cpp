@@ -173,7 +173,13 @@ void *hack_thread(void *) {
                     static_cast<int>(bnmReady)
                 );
                 if (bnmReady) {
+#if defined(XPOSEDPOCO_ENABLE_TCP_COMMAND_SERVER)
+                    // DUMP/TCPを明示的に使うデバッグビルドだけで起動する。
+                    // 通常のBinderタスク実行では複数プロセス間の固定ポート競合を避ける。
                     XposedPoco::StartCommandServer();
+#else
+                    LOGI("TCP command server disabled (Binder automation mode).");
+#endif
                     bnm_loaded = true;
                     LOGI("BNM loading hooks installed.");
                 } else {
