@@ -4,7 +4,9 @@
 #include "poco_tree.hpp"
 #include "include/log.h"
 
+#include <algorithm>
 #include <chrono>
+#include <limits>
 #include <deque>
 #include <mutex>
 #include <optional>
@@ -23,6 +25,10 @@ struct RunningTask {
 
     // Wait 中でなければ nullopt
     std::optional<Clock::time_point> waitUntil;
+    std::size_t priorityStepIndex = std::numeric_limits<std::size_t>::max();
+    std::uint32_t priorityActions = 0;
+    std::uint32_t priorityEmptyScans = 0;
+    Clock::time_point priorityNextScan{};
 };
 
 std::mutex g_mutex;
@@ -74,6 +80,31 @@ void PushResultLocked(
 bool IsSuccessfulClickResult(const std::string& result) {
     // ClickComponent の成功レスポンスは {"ok":true,...}
     return result.find("\"ok\":true") != std::string::npos;
+}
+
+bool HasComponentType(const ClickableObject& object, const std::string& requested) {
+    if (requested.empty()) return true;
+    for (const auto& type : object.componentTypes) {
+        if (type == requested) return true;
+        const auto dot = type.find_last_of('.');
+        if (dot != std::string::npos && type.substr(dot + 1) == requested) return true;
+    }
+    return false;
+}
+
+bool MatchesRule(const ClickableObject& object, const ClickRule& rule) {
+    if (!rule.name.empty() && object.name != rule.name) return false;
+    if (!rule.pathContains.empty() &&
+        object.path.find(rule.pathContains) == std::string::npos) return false;
+    if (!HasComponentType(object, rule.componentType)) return false;
+    return !rule.name.empty() || !rule.pathContains.empty();
+}
+
+bool MatchesStopCondition(const ClickableObject& object, const StopCondition& condition) {
+    if (!condition.name.empty() && object.name != condition.name) return false;
+    if (!condition.pathContains.empty() &&
+        object.path.find(condition.pathContains) == std::string::npos) return false;
+    return !condition.name.empty() || !condition.pathContains.empty();
 }
 
 void FailRunningTaskLocked(const std::string& reason) {
@@ -129,6 +160,26 @@ bool SubmitAutomationTask(AutomationTask task) {
                     task.id.c_str()
                 );
                 return false;
+            }
+        } else if (step.type == AutomationStep::Type::PriorityClick) {
+            const auto& config = step.priorityClick;
+            if (config.rules.empty() || config.rescanIntervalMs == 0 ||
+                config.maxActions == 0 || config.maxEmptyScans == 0) {
+                LOGE("AUTOMATION rejected: invalid priority config id=%s", task.id.c_str());
+                return false;
+            }
+            for (const auto& rule : config.rules) {
+                if (rule.componentType.empty() ||
+                    (rule.name.empty() && rule.pathContains.empty())) {
+                    LOGE("AUTOMATION rejected: invalid priority rule id=%s", task.id.c_str());
+                    return false;
+                }
+            }
+            for (const auto& condition : config.stopConditions) {
+                if (condition.name.empty() && condition.pathContains.empty()) {
+                    LOGE("AUTOMATION rejected: invalid stop condition id=%s", task.id.c_str());
+                    return false;
+                }
             }
         }
     }
@@ -285,6 +336,113 @@ void TickAutomationRunner() {
             step.durationMs
         );
 
+        return;
+    }
+
+    // PriorityClick は毎回最新のクリック可能オブジェクトを再取得する。
+    if (step.type == AutomationStep::Type::PriorityClick) {
+        const auto scanNow = Clock::now();
+        {
+            std::lock_guard<std::mutex> lock(g_mutex);
+            if (!g_running || g_running->task.id != taskId ||
+                g_running->stepIndex != stepIndex) return;
+            auto& running = *g_running;
+            if (running.priorityStepIndex != stepIndex) {
+                running.priorityStepIndex = stepIndex;
+                running.priorityActions = 0;
+                running.priorityEmptyScans = 0;
+                running.priorityNextScan = scanNow;
+            }
+            if (scanNow < running.priorityNextScan) return;
+        }
+
+        std::vector<ClickableObject> objects;
+        std::string collectError;
+        if (!CollectClickableObjects(objects, collectError)) {
+            std::lock_guard<std::mutex> lock(g_mutex);
+            if (g_running && g_running->task.id == taskId &&
+                g_running->stepIndex == stepIndex) {
+                FailRunningTaskLocked("clickable scan failed: " + collectError);
+            }
+            return;
+        }
+
+        bool stop = false;
+        for (const auto& condition : step.priorityClick.stopConditions) {
+            const bool exists = std::any_of(objects.begin(), objects.end(),
+                [&](const ClickableObject& object) {
+                    return MatchesStopCondition(object, condition);
+                });
+            if ((condition.type == StopCondition::Type::ObjectExists && exists) ||
+                (condition.type == StopCondition::Type::ObjectNotExists && !exists)) {
+                stop = true;
+                LOGI("AUTOMATION priority stop condition met id=%s step=%zu",
+                     taskId.c_str(), stepIndex);
+                break;
+            }
+        }
+
+        std::string selectedType;
+        std::string selectedPath;
+        if (!stop) {
+            auto rules = step.priorityClick.rules;
+            std::stable_sort(rules.begin(), rules.end(),
+                [](const ClickRule& lhs, const ClickRule& rhs) {
+                    return lhs.priority > rhs.priority;
+                });
+            for (const auto& rule : rules) {
+                for (const auto& object : objects) {
+                    if (MatchesRule(object, rule)) {
+                        selectedType = rule.componentType;
+                        selectedPath = object.path;
+                        break;
+                    }
+                }
+                if (!selectedPath.empty()) break;
+            }
+        }
+
+        bool clickSucceeded = false;
+        if (!stop && !selectedPath.empty()) {
+            LOGI("AUTOMATION priority click id=%s step=%zu type=%s path=%s",
+                 taskId.c_str(), stepIndex, selectedType.c_str(), selectedPath.c_str());
+            const auto clickResult = ClickComponent(selectedType, selectedPath);
+            clickSucceeded = IsSuccessfulClickResult(clickResult);
+            if (!clickSucceeded) {
+                LOGW("AUTOMATION priority click retry id=%s result=%s",
+                     taskId.c_str(), clickResult.c_str());
+            }
+        }
+
+        std::lock_guard<std::mutex> lock(g_mutex);
+        if (!g_running || g_running->task.id != taskId ||
+            g_running->stepIndex != stepIndex) return;
+        auto& running = *g_running;
+
+        if (stop || (clickSucceeded &&
+            running.priorityActions + 1 >= step.priorityClick.maxActions)) {
+            ++running.stepIndex;
+            running.priorityStepIndex = std::numeric_limits<std::size_t>::max();
+            return;
+        }
+
+        if (clickSucceeded) {
+            ++running.priorityActions;
+            running.priorityEmptyScans = 0;
+        } else {
+            ++running.priorityEmptyScans;
+        }
+
+        if (running.priorityEmptyScans >= step.priorityClick.maxEmptyScans) {
+            LOGI("AUTOMATION priority ended after empty scans id=%s step=%zu",
+                 taskId.c_str(), stepIndex);
+            ++running.stepIndex;
+            running.priorityStepIndex = std::numeric_limits<std::size_t>::max();
+            return;
+        }
+
+        running.priorityNextScan = Clock::now() +
+            std::chrono::milliseconds(step.priorityClick.rescanIntervalMs);
         return;
     }
 
