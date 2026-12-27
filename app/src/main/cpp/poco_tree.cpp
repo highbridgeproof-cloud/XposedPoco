@@ -530,7 +530,7 @@ std::vector<std::string> GetComponentTypes(Il2CppObject* gameObject) {
         }
 
         std::string typeName;
-        if (klass->namespaze && klass->namespaze[0] != '\\0') {
+        if (klass->namespaze && klass->namespaze[0] != '\0') {
             typeName = std::string(klass->namespaze) + ".";
         }
         typeName += klass->name;
@@ -548,7 +548,7 @@ std::string GetComponentTypesJson(Il2CppObject* gameObject) {
             json += ',';
         }
         first = false;
-        json += "\\"" + EscapeJson(typeName) + "\\"";
+        json += "\"" + EscapeJson(typeName) + "\"";
     }
     json += "]";
     return json;
@@ -970,7 +970,7 @@ std::string DumpClickableObjects() {
     std::vector<ClickableObject> objects;
     std::string error;
     if (!CollectClickableObjects(objects, error)) {
-        return std::string("{\\"error\\":\\"") + EscapeJson(error) + "\\"}";
+        return std::string("{\"error\":\"") + EscapeJson(error) + "\"}";
     }
 
     std::string json = "[";
@@ -981,11 +981,11 @@ std::string DumpClickableObjects() {
         }
         first = false;
 
-        json += "{\\"name\\":\\"" + EscapeJson(object.name) +
+        json += "{\"name\":\"" + EscapeJson(object.name) +
             "\\",\\"path\\":\\"" + EscapeJson(object.path) +
-            "\\",\\"active\\":true,\\"visible\\":" +
+            "\",\"active\":true,\"visible\":" +
             std::string(object.visible ? "true" : "false") +
-            ",\\"clickable\\":true,\\"componentTypes\\":[";
+            ",\"clickable\":true,\"componentTypes\":[";
 
         bool firstType = true;
         for (const auto& typeName : object.componentTypes) {
@@ -993,7 +993,7 @@ std::string DumpClickableObjects() {
                 json += ',';
             }
             firstType = false;
-            json += "\\"" + EscapeJson(typeName) + "\\"";
+            json += "\"" + EscapeJson(typeName) + "\"";
         }
         json += "]}";
     }
