@@ -12,6 +12,12 @@ public final class NativeAutomation {
             int[] durationsMs
     );
 
+    static native boolean nativeSubmitTaskJson(
+            String taskId,
+            int timeoutMs,
+            String taskJson
+    );
+
     // [taskId, status, stepIndex, error]
     // 結果がなければ null
     static native String[] nativePollResult();
