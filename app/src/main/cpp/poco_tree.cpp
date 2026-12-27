@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <vector>
 #include <string>
 
 namespace XposedPoco {
@@ -488,105 +489,37 @@ ColliderState GetColliderState(Il2CppObject* gameObject) {
     return state;
 }
 
-std::string GetComponentTypesJson(Il2CppObject* gameObject) {
+std::vector<std::string> GetComponentTypes(Il2CppObject* gameObject) {
+    std::vector<std::string> types;
     if (!IsAlive(gameObject)) {
-        return "[]";
+        return types;
     }
 
-    /*
-    auto componentClass = BNM::Class("UnityEngine", "Component");
-    auto componentType = componentClass.GetMonoType();
-
-    // GameObject.GetComponent(Type) で Transform を取得
-    auto transform = GetComponentByClass(gameObject, TransformClass());
-
-    LOGI(
-        "COMPONENT: gameObject=%p transform=%p alive=%d type=%p",
-        gameObject,
-        transform,
-        IsAlive(transform) ? 1 : 0,
-        componentType
-    );
-
-    if (!IsAlive(transform)) {
-        LOGW("COMPONENT: Transform component not found");
-        return "[]";
-    }
-
-    // Component.GetComponents(Type)
-    auto getComponents = componentClass.GetMethod("GetComponents", 1).cast<BNM::Structures::Mono::Array<Il2CppObject*>*>();
-    LOGI(
-        "COMPONENT: GetComponents valid=%d",
-        getComponents.IsValid() ? 1 : 0
-    );
-
-    if (!getComponents.IsValid()) {
-        return "[]";
-    }
-
-    auto components = getComponents[transform](componentType);
-    LOGI("COMPONENT: returned array=%p", components);
-    */
     auto gameObjectClass = GameObjectClass();
     auto componentClass = BNM::Class("UnityEngine", "Component");
-
-    // GetComponents<T>() を取得（引数0個のジェネリックメソッド）
     auto genericMethod = gameObjectClass.GetMethod("GetComponents", 0);
-
-    LOGI(
-        "COMPONENT: generic method valid=%d",
-        genericMethod.IsValid() ? 1 : 0
-    );
-
     if (!genericMethod.IsValid()) {
-        return "[]";
+        return types;
     }
 
-    // T = Component としてジェネリックメソッドを特殊化
     auto typedMethod = genericMethod.GetGeneric({
         componentClass.GetCompileTimeClass()
     });
-
-    LOGI(
-        "COMPONENT: specialized method valid=%d",
-        typedMethod.IsValid() ? 1 : 0
-    );
-
     if (!typedMethod.IsValid()) {
-        return "[]";
+        return types;
     }
 
-    // 戻り値 T[] を Component[] 相当として受け取る
     auto getComponents = typedMethod.cast<BNM::Structures::Mono::Array<Il2CppObject*>*>();
-    LOGI("COMPONENT: before generic invocation");
     auto components = getComponents[gameObject]();
-    LOGI(
-        "COMPONENT: after generic invocation array=%p",
-        components
-    );
-    
     if (!components) {
-        return "[]";
+        return types;
     }
-    /*
-    LOGI("COMPONENT: max_length=%d", components->max_length);
-    for (int i = 0; i < components->max_length; i++) {
-        auto component = components->At(i);
-        LOGI("COMPONENT: index=%d ptr=%p", i, component);
-    }
-    */    
 
     const auto count = static_cast<std::size_t>(components->GetSize());
     auto data = components->GetData();
-    std::string json = "[";
-    bool first = true;
-
-    // JSON の肥大化を防ぐため、1ノードあたり最大32個
     const auto limit = std::min<std::size_t>(count, 32);
-
     for (std::size_t i = 0; i < limit; ++i) {
         Il2CppObject* component = data[i];
-
         if (!IsAlive(component)) {
             continue;
         }
@@ -597,21 +530,26 @@ std::string GetComponentTypesJson(Il2CppObject* gameObject) {
         }
 
         std::string typeName;
-
-        if (klass->namespaze && klass->namespaze[0] != '\0') {
+        if (klass->namespaze && klass->namespaze[0] != '\\0') {
             typeName = std::string(klass->namespaze) + ".";
         }
-
         typeName += klass->name;
+        types.emplace_back(std::move(typeName));
+    }
+    return types;
+}
 
+std::string GetComponentTypesJson(Il2CppObject* gameObject) {
+    const auto types = GetComponentTypes(gameObject);
+    std::string json = "[";
+    bool first = true;
+    for (const auto& typeName : types) {
         if (!first) {
             json += ',';
         }
-
         first = false;
-        json += "\"" + EscapeJson(typeName) + "\"";
+        json += "\\"" + EscapeJson(typeName) + "\\"";
     }
-
     json += "]";
     return json;
 }
@@ -981,85 +919,84 @@ std::string DumpGameObjectTree(const char* rootName) {
 
     return json;
 }
-std::string DumpClickableObjects() {
+bool CollectClickableObjects(
+    std::vector<ClickableObject>& objects,
+    std::string& error
+) {
+    objects.clear();
+    error.clear();
+
     if (!BNM::IsLoaded()) {
-        return R"({"error":"BNM is not loaded"})";
+        error = "BNM is not loaded";
+        return false;
     }
 
-    auto objectClass = BNM::Class("UnityEngine", "Object");
-
-    auto findObjects = objectClass.GetMethod("FindObjectsOfType", 2)
+    auto findObjects = ObjectClass().GetMethod("FindObjectsOfType", 2)
         .cast<BNM::Structures::Mono::Array<Il2CppObject*>*>();
-
     if (!findObjects.IsValid()) {
-        return R"({"error":"FindObjectsOfType unavailable"})";
+        error = "FindObjectsOfType unavailable";
+        return false;
     }
 
-    auto objects = findObjects(
-        GameObjectClass().GetMonoType(),
-        true
-    );
-
-    if (!objects) {
-        return "[]";
+    auto found = findObjects(GameObjectClass().GetMonoType(), true);
+    if (!found) {
+        return true;
     }
 
-    const auto count = static_cast<std::size_t>(objects->GetSize());
-    auto data = objects->GetData();
+    const auto count = static_cast<std::size_t>(found->GetSize());
+    auto data = found->GetData();
+    objects.reserve(std::min<std::size_t>(count, kMaxNodes));
+
+    for (std::size_t i = 0; i < count && objects.size() < kMaxNodes; ++i) {
+        Il2CppObject* object = data[i];
+        if (!IsAlive(object) || !IsClickable(object)) {
+            continue;
+        }
+
+        ClickableObject item;
+        item.name = GetObjectName(object);
+        item.path = GetObjectPath(object);
+        if (item.path.empty()) {
+            continue;
+        }
+        item.visible = IsVisible(object);
+        item.componentTypes = GetComponentTypes(object);
+        objects.emplace_back(std::move(item));
+    }
+    return true;
+}
+
+std::string DumpClickableObjects() {
+    std::vector<ClickableObject> objects;
+    std::string error;
+    if (!CollectClickableObjects(objects, error)) {
+        return std::string("{\\"error\\":\\"") + EscapeJson(error) + "\\"}";
+    }
 
     std::string json = "[";
     bool first = true;
-    std::size_t added = 0;
-
-    for (std::size_t i = 0;
-         i < count && added < kMaxNodes;
-         ++i) {
-
-        Il2CppObject* object = data[i];
-
-        if (!IsAlive(object)) {
-            continue;
-        }
-
-        const bool clickable = IsClickable(object);
-
-        LOGI(
-            "DumpClickableObjects: object=%p clickable=%d name=%s",
-            (void*)object,
-            clickable ? 1 : 0,
-            GetObjectName(object).c_str()
-        );
-
-        if (!clickable) {
-            continue;
-        }
-
-        const std::string name = GetObjectName(object);
-        const std::string path = GetObjectPath(object);
-
-        if (path.empty()) {
-            continue;
-        }
-
+    for (const auto& object : objects) {
         if (!first) {
             json += ',';
         }
         first = false;
 
-        json +=
-            "{\"name\":\"" + EscapeJson(name) +
-            "\",\"path\":\"" + EscapeJson(path) +
-            "\",\"active\":true"
-            ",\"visible\":" +
-                std::string(IsVisible(object) ? "true" : "false") +
-            ",\"clickable\":true"
-            ",\"componentTypes\":" +
-                GetComponentTypesJson(object) +
-            "}";
+        json += "{\\"name\\":\\"" + EscapeJson(object.name) +
+            "\\",\\"path\\":\\"" + EscapeJson(object.path) +
+            "\\",\\"active\\":true,\\"visible\\":" +
+            std::string(object.visible ? "true" : "false") +
+            ",\\"clickable\\":true,\\"componentTypes\\":[";
 
-        ++added;
+        bool firstType = true;
+        for (const auto& typeName : object.componentTypes) {
+            if (!firstType) {
+                json += ',';
+            }
+            firstType = false;
+            json += "\\"" + EscapeJson(typeName) + "\\"";
+        }
+        json += "]}";
     }
-
     json += "]";
     return json;
 }
