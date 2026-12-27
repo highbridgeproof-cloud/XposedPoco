@@ -5,6 +5,7 @@
 #include "include/log.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <limits>
 #include <deque>
@@ -30,6 +31,8 @@ struct RunningTask {
     std::uint32_t priorityEmptyScans = 0;
     Clock::time_point priorityNextScan{};
 };
+
+std::atomic<int> g_nativeBnmState{0};
 
 std::mutex g_mutex;
 
@@ -133,6 +136,14 @@ void FailRunningTaskLocked(const std::string& reason) {
 }
 
 } // namespace
+
+void SetNativeBnmState(int state) {
+    g_nativeBnmState.store(state, std::memory_order_release);
+}
+
+int GetNativeBnmState() {
+    return g_nativeBnmState.load(std::memory_order_acquire);
+}
 
 bool SubmitAutomationTask(AutomationTask task) {
     if (task.id.empty()) {
