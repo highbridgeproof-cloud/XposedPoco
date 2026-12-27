@@ -78,6 +78,10 @@ struct AutomationResult {
     std::string error;
 };
 
+// BNM 初期化状態: 0=初期化中, 1=利用可能, -1=失敗
+void SetNativeBnmState(int state);
+int GetNativeBnmState();
+
 // Controller / JNI 側から呼び出す。
 // Unity メインスレッド以外から呼び出してよい。
 bool SubmitAutomationTask(AutomationTask task);
