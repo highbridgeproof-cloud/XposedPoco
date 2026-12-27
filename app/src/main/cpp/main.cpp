@@ -27,7 +27,7 @@ static void OnPocoBnmLoaded() {
 
     // Unityメインスレッドのフックをインストール
     InstallPocoMainThreadHook();
-
+    XposedPoco::SetNativeBnmState(1);
 }
 
 EGLBoolean (*old_eglSwapBuffers)(...);
@@ -68,6 +68,7 @@ void *hack_thread(void *) {
     if (is_initialized) return nullptr;
     is_initialized = true;
 
+    XposedPoco::SetNativeBnmState(0);
     LOGI("Menu step J1 - C++ Initialization started.");    
     // ==========================================
     // ① libil2cpp.so のベースマップ取得
@@ -164,23 +165,22 @@ void *hack_thread(void *) {
                     LOGI("waiting for BNM, attempt=%d", attempt + 1);
                     sleep(1);
                 }
-                if (!BNM::IsLoaded()) {
-                    LOGI("BNM initialization timed out");
-                }    
-
+                const bool bnmReady = BNM::IsLoaded();
                 LOGI(
                     "TryLoadByJNI returned: %d, BNM::IsLoaded: %d",
                     static_cast<int>(loaded),
-                    static_cast<int>(BNM::IsLoaded())
+                    static_cast<int>(bnmReady)
                 );
-                if (loaded) {
+                if (bnmReady) {
                     XposedPoco::StartCommandServer();
                     bnm_loaded = true;
                     LOGI("BNM loading hooks installed.");
                 } else {
-                    LOGE("BNM loading setup failed.");
+                    // TryLoadByUsersFinder の戻り値だけでは初期化完了と判断しない。
+                    // OnLoaded callback が発火していない場合は Agent に失敗を通知する。
+                    XposedPoco::SetNativeBnmState(-1);
+                    LOGE("BNM initialization failed: OnLoaded callback not completed.");
                 }
-                LOGI("BNM successfully loaded via global JavaVM.");
             } else {
                 LOGE("Error: Global JNIEnv not found. Could not initialize BNM!");
             }
