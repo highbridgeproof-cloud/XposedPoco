@@ -289,8 +289,8 @@ public class TaskControllerService extends Service {
         }
 
         AgentRecord previous = agents.put(packageName, record);
-        if (previous != null && previous.deathRecipient != null) {
-            previous.messenger.getBinder().unlinkToDeath(previous.deathRecipient, 0);
+        if (previous != null) {
+            unlinkAgentDeathRecipient(previous);
         }
 
         Log.i(
@@ -328,6 +328,19 @@ public class TaskControllerService extends Service {
                 finishTask(slot.taskId, true);
                 return;
             }
+        }
+    }
+
+    private void unlinkAgentDeathRecipient(AgentRecord agent) {
+        if (agent == null || agent.deathRecipient == null) {
+            return;
+        }
+        try {
+            agent.messenger.getBinder().unlinkToDeath(agent.deathRecipient, 0);
+        } catch (RuntimeException e) {
+            // Binderが既に死亡・解除済みの場合も後続のクリーンアップを続ける。
+            Log.w(TAG, "Agent death recipient already cleared: "
+                    + agent.packageName, e);
         }
     }
 
@@ -701,9 +714,7 @@ public class TaskControllerService extends Service {
         // 停止処理を開始した時点でAgentを切り離す。
         // force-stopによるBinder deathを二重終了として扱わない。
         AgentRecord agent = agents.remove(packageName);
-        if (agent != null && agent.deathRecipient != null) {
-            agent.messenger.getBinder().unlinkToDeath(agent.deathRecipient, 0);
-        }
+        unlinkAgentDeathRecipient(agent);
 
         slot.state = DisplaySlot.State.STOPPING;
 
@@ -743,10 +754,7 @@ public class TaskControllerService extends Service {
                 }
 
                 AgentRecord remainingAgent = agents.remove(packageName);
-                if (remainingAgent != null && remainingAgent.deathRecipient != null) {
-                    remainingAgent.messenger.getBinder().unlinkToDeath(
-                            remainingAgent.deathRecipient, 0);
-                }
+                unlinkAgentDeathRecipient(remainingAgent);
                 pendingTasks.remove(taskId);
                 activeTasks.remove(taskId);
 
