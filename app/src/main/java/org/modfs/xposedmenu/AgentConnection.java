@@ -275,12 +275,36 @@ public final class AgentConnection {
     }
 
     private long lastHeartbeat = 0;
+    private int reportedNativeState = 0;
+
+    private void reportNativeState(int state) {
+        if (serviceMessenger == null) return;
+
+        Message message = Message.obtain(null,
+                state > 0 ? IpcProtocol.MSG_AGENT_READY
+                        : IpcProtocol.MSG_AGENT_INIT_FAILED);
+        Bundle data = new Bundle();
+        data.putString(IpcProtocol.KEY_PACKAGE, packageName);
+        data.putString(IpcProtocol.KEY_PROCESS, processName);
+        data.putString(IpcProtocol.KEY_TEXT,
+                state > 0 ? "BNM ready" : "BNM initialization failed");
+        message.setData(data);
+        sendToService(message);
+
+        Log.i(TAG, "Reported native initialization state=" + state);
+    }
 
     private final Runnable pollRunnable = new Runnable() {
         @Override
         public void run() {
             if (!polling) {
                 return;
+            }
+
+            int nativeState = NativeAutomation.nativeGetInitializationState();
+            if (nativeState != 0 && nativeState != reportedNativeState) {
+                reportedNativeState = nativeState;
+                reportNativeState(nativeState);
             }
 
             String[] result = NativeAutomation.nativePollResult();
