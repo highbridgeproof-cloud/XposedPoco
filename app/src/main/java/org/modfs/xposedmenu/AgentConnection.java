@@ -176,46 +176,44 @@ public final class AgentConnection {
                 300000
         );
 
-        int[] types = data.getIntArray(
-                IpcProtocol.KEY_TYPES
-        );
-
-        String[] componentTypes = data.getStringArray(
-                IpcProtocol.KEY_COMPONENT_TYPES
-        );
-
-        String[] targets = data.getStringArray(
-                IpcProtocol.KEY_TARGETS
-        );
-
-        int[] durationsMs = data.getIntArray(
-                IpcProtocol.KEY_DURATIONS_MS
-        );
-
-        if (types == null
-                || componentTypes == null
-                || targets == null
-                || durationsMs == null
-                || types.length != componentTypes.length
-                || types.length != targets.length
-                || types.length != durationsMs.length) {
-
-            serviceMessengerForResult = msg.replyTo;
-            sendFailureResult(taskId, "Invalid task data");
-            return;
-        }
-
         // 結果送信先は Controller Service の Messenger
         serviceMessengerForResult = msg.replyTo;
 
-        boolean accepted = NativeAutomation.nativeSubmitTask(
-                taskId,
-                timeoutMs,
-                types,
-                componentTypes,
-                targets,
-                durationsMs
-        );
+        String taskJson = data.getString(IpcProtocol.KEY_TASK_JSON);
+        boolean accepted;
+
+        if (taskJson != null && !taskJson.trim().isEmpty()) {
+            accepted = NativeAutomation.nativeSubmitTaskJson(
+                    taskId,
+                    timeoutMs,
+                    taskJson
+            );
+        } else {
+            // 旧形式の配列タスクとの後方互換性
+            int[] types = data.getIntArray(IpcProtocol.KEY_TYPES);
+            String[] componentTypes = data.getStringArray(
+                    IpcProtocol.KEY_COMPONENT_TYPES
+            );
+            String[] targets = data.getStringArray(IpcProtocol.KEY_TARGETS);
+            int[] durationsMs = data.getIntArray(
+                    IpcProtocol.KEY_DURATIONS_MS
+            );
+
+            if (types == null || componentTypes == null ||
+                    targets == null || durationsMs == null ||
+                    types.length != componentTypes.length ||
+                    types.length != targets.length ||
+                    types.length != durationsMs.length) {
+                sendFailureResult(taskId, "Invalid task data");
+                serviceMessengerForResult = null;
+                return;
+            }
+
+            accepted = NativeAutomation.nativeSubmitTask(
+                    taskId, timeoutMs, types,
+                    componentTypes, targets, durationsMs
+            );
+        }
 
         if (!accepted) {
             serviceMessengerForResult = null;
