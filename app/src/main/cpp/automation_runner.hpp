@@ -8,10 +8,37 @@
 
 namespace XposedPoco {
 
+struct ClickRule {
+    int priority = 0;
+    std::string componentType;
+    std::string name;
+    std::string pathContains;
+};
+
+struct StopCondition {
+    enum class Type {
+        ObjectExists,
+        ObjectNotExists
+    };
+
+    Type type = Type::ObjectExists;
+    std::string name;
+    std::string pathContains;
+};
+
+struct PriorityClickConfig {
+    std::uint32_t rescanIntervalMs = 500;
+    std::uint32_t maxActions = 30;
+    std::uint32_t maxEmptyScans = 5;
+    std::vector<ClickRule> rules;
+    std::vector<StopCondition> stopConditions;
+};
+
 struct AutomationStep {
     enum class Type {
         ClickComponent,
-        Wait
+        Wait,
+        PriorityClick
     };
 
     Type type = Type::Wait;
@@ -22,6 +49,9 @@ struct AutomationStep {
 
     // Wait 用
     std::uint32_t durationMs = 0;
+
+    // PriorityClick 用
+    PriorityClickConfig priorityClick;
 };
 
 struct AutomationTask {
