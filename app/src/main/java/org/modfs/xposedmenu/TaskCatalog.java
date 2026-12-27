@@ -1,4 +1,3 @@
-
 package org.modfs.xposedmenu;
 
 import android.os.Bundle;
@@ -13,48 +12,51 @@ public final class TaskCatalog {
     public static List<Bundle> createTasks() {
         List<Bundle> tasks = new ArrayList<>();
 
-        // Task 1
         tasks.add(createTask(
                 "poikatsu_001",
                 "com.shogunstudios.poikatsuhakkosusumukun",
                 300000,
-                new int[]{
-                        0, 1, 0, 1, 0
-                },
-                new String[]{
-                        "", "Button", "", "Button", ""
-                },
-                new String[]{
-                        "",
-                        "Canvas/SafeArea/NextSceneButton",
-                        "",
-                        "Canvas/SafeArea/DailyBonusUI/DailyBonusDialog/Bg/CloseButton",
-                        ""
-                },
-                new int[]{
-                        1000, 0, 2000, 0, 1000
-                }
+                "{\n" +
+                "  \"steps\": [\n" +
+                "    {\"type\": \"WAIT\", \"durationMs\": 1000},\n" +
+                "    {\n" +
+                "      \"type\": \"PRIORITY_CLICK\",\n" +
+                "      \"rescanIntervalMs\": 500,\n" +
+                "      \"maxActions\": 30,\n" +
+                "      \"maxEmptyScans\": 5,\n" +
+                "      \"rules\": [\n" +
+                "        {\"priority\": 100, \"componentType\": \"Button\", \"pathContains\": \"CloseButton\"},\n" +
+                "        {\"priority\": 90, \"componentType\": \"Button\", \"pathContains\": \"RewardButton\"},\n" +
+                "        {\"priority\": 80, \"componentType\": \"Button\", \"name\": \"NextSceneButton\"}\n" +
+                "      ],\n" +
+                "      \"stopConditions\": [\n" +
+                "        {\"type\": \"OBJECT_EXISTS\", \"pathContains\": \"ResultDialog\"}\n" +
+                "      ]\n" +
+                "    }\n" +
+                "  ]\n" +
+                "}"
         ));
 
-        // Task 2
         tasks.add(createTask(
                 "poikatsu_002",
                 "com.shogunstudios.poikatsukinokonoko",
                 300000,
-                new int[]{
-                        0, 1, 0
-                },
-                new String[]{
-                        "", "Button", ""
-                },
-                new String[]{
-                        "",
-                        "Canvas/SafeArea/NextSceneButton",
-                        ""
-                },
-                new int[]{
-                        1000, 0, 1000
-                }
+                "{\n" +
+                "  \"steps\": [\n" +
+                "    {\"type\": \"WAIT\", \"durationMs\": 1000},\n" +
+                "    {\n" +
+                "      \"type\": \"PRIORITY_CLICK\",\n" +
+                "      \"rescanIntervalMs\": 500,\n" +
+                "      \"maxActions\": 20,\n" +
+                "      \"maxEmptyScans\": 5,\n" +
+                "      \"rules\": [\n" +
+                "        {\"priority\": 100, \"componentType\": \"Button\", \"pathContains\": \"CloseButton\"},\n" +
+                "        {\"priority\": 80, \"componentType\": \"Button\", \"name\": \"NextSceneButton\"}\n" +
+                "      ],\n" +
+                "      \"stopConditions\": []\n" +
+                "    }\n" +
+                "  ]\n" +
+                "}"
         ));
 
         return tasks;
@@ -64,25 +66,13 @@ public final class TaskCatalog {
             String taskId,
             String packageName,
             int timeoutMs,
-            int[] types,
-            String[] componentTypes,
-            String[] targets,
-            int[] durationsMs
+            String taskJson
     ) {
         Bundle data = new Bundle();
-
         data.putString(IpcProtocol.KEY_TASK_ID, taskId);
         data.putString(IpcProtocol.KEY_PACKAGE, packageName);
         data.putInt(IpcProtocol.KEY_TIMEOUT_MS, timeoutMs);
-        data.putIntArray(IpcProtocol.KEY_TYPES, types);
-        data.putStringArray(
-                IpcProtocol.KEY_COMPONENT_TYPES, componentTypes
-        );
-        data.putStringArray(IpcProtocol.KEY_TARGETS, targets);
-        data.putIntArray(
-                IpcProtocol.KEY_DURATIONS_MS, durationsMs
-        );
-
+        data.putString(IpcProtocol.KEY_TASK_JSON, taskJson);
         return data;
     }
 }
