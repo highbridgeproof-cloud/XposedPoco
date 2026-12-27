@@ -202,7 +202,10 @@ public class TaskControllerService extends Service {
 
         Set<String> allowedPackages = getAllowedPackages();
 
-        if (!allowedPackages.contains(claimedPackage)) {
+        // UIでの事前登録がなくても、ソース内TaskCatalogに定義された
+        // パッケージからのAgent登録は許可する。
+        if (!allowedPackages.contains(claimedPackage)
+                && !TaskCatalog.containsPackage(claimedPackage)) {
             Log.w(
                     TAG,
                     "Agent package is not in allowlist: " + claimedPackage
