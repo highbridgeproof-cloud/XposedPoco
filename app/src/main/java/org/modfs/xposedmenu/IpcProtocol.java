@@ -30,6 +30,7 @@ public final class IpcProtocol {
     public static final String KEY_COMPONENT_TYPES = "componentTypes";
     public static final String KEY_TARGETS = "targets";
     public static final String KEY_DURATIONS_MS = "durationsMs";
+    public static final String KEY_TASK_JSON = "taskJson";
 
     public static final String KEY_STATUS = "status";
     public static final String KEY_STEP_INDEX = "stepIndex";
