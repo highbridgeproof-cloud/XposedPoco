@@ -9,6 +9,22 @@ public final class TaskCatalog {
 
     private TaskCatalog() {}
 
+    public static boolean containsPackage(String packageName) {
+        if (packageName == null || packageName.isEmpty()) {
+            return false;
+        }
+
+        for (Bundle task : createTasks()) {
+            if (packageName.equals(
+                    task.getString(IpcProtocol.KEY_PACKAGE, "")
+            )) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     public static List<Bundle> createTasks() {
         List<Bundle> tasks = new ArrayList<>();
 
