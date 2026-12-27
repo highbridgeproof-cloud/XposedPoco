@@ -37,7 +37,7 @@ public class TaskControllerService extends Service {
     private final Queue<QueuedTask> taskQueue = new ArrayDeque<>();
     private final Map<String, DisplaySlot> activeTasks = new HashMap<>();
     private final Map<String, QueuedTask> pendingTasks = new HashMap<>();
-    private static final long AGENT_WAIT_TIMEOUT_MS = 45000;
+    private static final long AGENT_WAIT_TIMEOUT_MS = 100000;
 
     private Messenger serviceMessenger;
 
