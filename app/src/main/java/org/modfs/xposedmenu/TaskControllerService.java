@@ -407,15 +407,13 @@ public class TaskControllerService extends Service {
                             "force-stop failed: " + stopResult.output
                     );
                 }
+                String cmdStartResolve = "cmd package resolve-activity --brief " + task.packageName;
+                String[] activityResulver = RootShell.exec(cmdStartResolve, 15000).output.split("\n");   
+                Log.i(TAG, RootShell.exec(cmdStartResolve, 15000).output);             
+                String startActivity = activityResulver[activityResulver.length - 1];
+                String startCommand =  "am start --display " + slot.displayId + " -n " + startActivity;
 
-                String startCommand =
-                        "am start --display " + slot.displayId
-                                + " -a android.intent.action.MAIN"
-                                + " -c android.intent.category.LAUNCHER"
-                                + " -p " + task.packageName;
-
-                RootShell.Result startResult =
-                        RootShell.exec(startCommand, 15000);
+                RootShell.Result startResult = RootShell.exec(startCommand, 15000);
 
                 output = startResult.output;
 
