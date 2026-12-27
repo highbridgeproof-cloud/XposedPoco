@@ -37,7 +37,7 @@ public class TaskControllerService extends Service {
     private final Queue<QueuedTask> taskQueue = new ArrayDeque<>();
     private final Map<String, DisplaySlot> activeTasks = new HashMap<>();
     private final Map<String, QueuedTask> pendingTasks = new HashMap<>();
-    private static final long AGENT_WAIT_TIMEOUT_MS = 30000;
+    private static final long AGENT_WAIT_TIMEOUT_MS = 45000;
 
     private Messenger serviceMessenger;
 
@@ -46,6 +46,7 @@ public class TaskControllerService extends Service {
         final String processName;
         final int uid;
         final Messenger messenger;
+        boolean ready = false;
 
         AgentRecord(
                 String packageName,
@@ -128,6 +129,14 @@ public class TaskControllerService extends Service {
 
             case IpcProtocol.MSG_AGENT_STATUS:
                 receiveAgentStatus(msg);
+                break;
+
+            case IpcProtocol.MSG_AGENT_READY:
+                receiveAgentReady(msg);
+                break;
+
+            case IpcProtocol.MSG_AGENT_INIT_FAILED:
+                receiveAgentInitFailed(msg);
                 break;
 
             default:
@@ -286,6 +295,51 @@ public class TaskControllerService extends Service {
                 "Agent connected: " + packageName + " (" + processName + ")"
         );
         dispatchWaitingTask(packageName, record);
+    }
+
+    private void receiveAgentReady(Message msg) {
+        String packageName = msg.getData().getString(
+                IpcProtocol.KEY_PACKAGE, ""
+        );
+        AgentRecord agent = agents.get(packageName);
+        if (agent == null || agent.uid != msg.sendingUid) {
+            Log.w(TAG, "Rejected native-ready signal from unknown agent");
+            return;
+        }
+
+        if (agent.ready) return;
+        agent.ready = true;
+        Log.i(TAG, "Agent native runtime ready: " + packageName);
+        sendStatus("Agent native runtime ready: " + packageName);
+        dispatchWaitingTask(packageName, agent);
+    }
+
+    private void receiveAgentInitFailed(Message msg) {
+        String packageName = msg.getData().getString(
+                IpcProtocol.KEY_PACKAGE, ""
+        );
+        AgentRecord agent = agents.get(packageName);
+        if (agent == null || agent.uid != msg.sendingUid) {
+            Log.w(TAG, "Rejected native-init failure from unknown agent");
+            return;
+        }
+
+        String reason = msg.getData().getString(
+                IpcProtocol.KEY_TEXT, "BNM initialization failed"
+        );
+        Log.e(TAG, "Agent native initialization failed: "
+                + packageName + " reason=" + reason);
+        sendStatus("Agent initialization failed: " + packageName
+                + " / " + reason);
+
+        for (DisplaySlot slot : new ArrayList<>(displaySlots)) {
+            if (slot.isBusy()
+                    && packageName.equals(slot.packageName)
+                    && slot.state == DisplaySlot.State.WAITING_AGENT) {
+                finishTask(slot.taskId, true);
+                return;
+            }
+        }
     }
 
     private void submitTaskToAgent(Message msg) {
@@ -458,6 +512,11 @@ public class TaskControllerService extends Service {
             String packageName,
             AgentRecord agent
     ) {
+        if (!agent.ready) {
+            Log.i(TAG, "Agent connected; waiting for native runtime: " + packageName);
+            return;
+        }
+
         for (DisplaySlot slot : displaySlots) {
             if (slot.state != DisplaySlot.State.WAITING_AGENT
                     || !packageName.equals(slot.packageName)) {
@@ -508,6 +567,18 @@ public class TaskControllerService extends Service {
             );
 
             sendStatus("Task started: " + task.taskId);
+
+            long timeoutMs = Math.max(1000L,
+                    task.data.getInt(IpcProtocol.KEY_TIMEOUT_MS, 300000));
+            handler.postDelayed(() -> {
+                DisplaySlot current = activeTasks.get(task.taskId);
+                if (current == slot
+                        && current.state == DisplaySlot.State.RUNNING) {
+                    Log.e(TAG, "Task execution timeout: " + task.taskId);
+                    sendStatus("Task execution timeout: " + task.taskId);
+                    finishTask(task.taskId, true);
+                }
+            }, timeoutMs + 15000L);
 
         } catch (RemoteException e) {
             Log.e(TAG,
