@@ -440,3 +440,13 @@ Java_org_modfs_xposedmenu_NativeAutomation_nativeSubmitTaskJson(
          id.c_str(), static_cast<int>(accepted));
     return accepted ? JNI_TRUE : JNI_FALSE;
 }
+
+
+extern "C"
+JNIEXPORT jint JNICALL
+Java_org_modfs_xposedmenu_NativeAutomation_nativeGetInitializationState(
+        JNIEnv*,
+        jclass
+) {
+    return static_cast<jint>(XposedPoco::GetNativeBnmState());
+}
