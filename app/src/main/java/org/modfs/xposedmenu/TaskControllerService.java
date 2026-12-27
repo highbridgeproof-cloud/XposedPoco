@@ -47,6 +47,7 @@ public class TaskControllerService extends Service {
         final int uid;
         final Messenger messenger;
         boolean ready = false;
+        IBinder.DeathRecipient deathRecipient;
 
         AgentRecord(
                 String packageName,
@@ -277,7 +278,20 @@ public class TaskControllerService extends Service {
                 msg.replyTo
         );
 
-        agents.put(packageName, record);
+        // Agentプロセスが予期せず終了した場合、タスクのタイムアウトを待たずに
+        // アプリを停止してDisplayスロットを解放する。
+        record.deathRecipient = () -> handler.post(() -> handleAgentDeath(record));
+        try {
+            record.messenger.getBinder().linkToDeath(record.deathRecipient, 0);
+        } catch (RemoteException e) {
+            Log.w(TAG, "Agent already dead during registration: " + packageName, e);
+            return;
+        }
+
+        AgentRecord previous = agents.put(packageName, record);
+        if (previous != null && previous.deathRecipient != null) {
+            previous.messenger.getBinder().unlinkToDeath(previous.deathRecipient, 0);
+        }
 
         Log.i(
                 TAG,
@@ -295,6 +309,26 @@ public class TaskControllerService extends Service {
                 "Agent connected: " + packageName + " (" + processName + ")"
         );
         dispatchWaitingTask(packageName, record);
+    }
+
+    private void handleAgentDeath(AgentRecord deadAgent) {
+        if (agents.get(deadAgent.packageName) != deadAgent) {
+            return;
+        }
+
+        agents.remove(deadAgent.packageName);
+        Log.e(TAG, "Agent process died: package=" + deadAgent.packageName
+                + " process=" + deadAgent.processName);
+        sendStatus("Agent process died unexpectedly: " + deadAgent.packageName);
+
+        for (DisplaySlot slot : new ArrayList<>(displaySlots)) {
+            if (slot.isBusy()
+                    && deadAgent.packageName.equals(slot.packageName)
+                    && slot.state != DisplaySlot.State.STOPPING) {
+                finishTask(slot.taskId, true);
+                return;
+            }
+        }
     }
 
     private void receiveAgentReady(Message msg) {
@@ -658,11 +692,18 @@ public class TaskControllerService extends Service {
     private void finishTask(String taskId, boolean stopApp) {
         DisplaySlot slot = activeTasks.get(taskId);
 
-        if (slot == null) {
+        if (slot == null || slot.state == DisplaySlot.State.STOPPING) {
             return;
         }
 
         String packageName = slot.packageName;
+
+        // 停止処理を開始した時点でAgentを切り離す。
+        // force-stopによるBinder deathを二重終了として扱わない。
+        AgentRecord agent = agents.remove(packageName);
+        if (agent != null && agent.deathRecipient != null) {
+            agent.messenger.getBinder().unlinkToDeath(agent.deathRecipient, 0);
+        }
 
         slot.state = DisplaySlot.State.STOPPING;
 
@@ -677,21 +718,22 @@ public class TaskControllerService extends Service {
         }
 
         new Thread(() -> {
-            if (stopApp) {
-                try {
-                    RootShell.Result result = RootShell.exec(
-                            "am force-stop " + packageName,
-                            10000
-                    );
+            // 成功・失敗・タイムアウト・Agent異常終了のすべてで停止する。
+            // 途中で起動したアプリやバックグラウンドServiceも残さない。
+            try {
+                RootShell.Result result = RootShell.exec(
+                        "am force-stop " + packageName,
+                        10000
+                );
 
-                    if (!result.isSuccess()) {
-                        Log.e(TAG,
-                                "force-stop failed: " + result.output
-                        );
-                    }
-                } catch (Exception e) {
-                    Log.e(TAG, "force-stop exception", e);
+                if (!result.isSuccess()) {
+                    Log.e(TAG, "force-stop failed for " + packageName
+                            + ": " + result.output);
+                } else {
+                    Log.i(TAG, "App force-stopped: " + packageName);
                 }
+            } catch (Exception e) {
+                Log.e(TAG, "force-stop exception for " + packageName, e);
             }
 
             handler.post(() -> {
@@ -700,7 +742,11 @@ public class TaskControllerService extends Service {
                     return;
                 }
 
-                agents.remove(packageName);
+                AgentRecord remainingAgent = agents.remove(packageName);
+                if (remainingAgent != null && remainingAgent.deathRecipient != null) {
+                    remainingAgent.messenger.getBinder().unlinkToDeath(
+                            remainingAgent.deathRecipient, 0);
+                }
                 pendingTasks.remove(taskId);
                 activeTasks.remove(taskId);
 
