@@ -502,7 +502,7 @@ public class TaskControllerService extends Service {
                                         + task.packageName
                         );
 
-                        finishTask(task.taskId, false);
+                        finishTask(task.taskId, true);
                     }
                 }, AGENT_WAIT_TIMEOUT_MS);
             });
