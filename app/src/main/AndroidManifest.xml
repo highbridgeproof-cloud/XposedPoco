@@ -20,6 +20,14 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <receiver
+            android:name=".TaskRunReceiver"
+            android:enabled="true"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="org.modfs.xposedmenu.action.RUN_TASKS" />
+            </intent-filter>
+        </receiver>
 
         <service
             android:name=".TaskControllerService"

@@ -286,36 +286,9 @@ public class TaskControllerService extends Service {
     }
 
     private void submitTaskToAgent(Message msg) {
-        QueuedTask task = new QueuedTask(msg.getData());
-
-        if (task.packageName.isEmpty() || task.taskId.isEmpty()) {
-            sendStatus("Invalid task: package or taskId is empty");
-            return;
+        if (enqueueTask(msg.getData())) {
+            scheduleNextTasks();
         }
-
-        if (!task.packageName.matches("[A-Za-z0-9_.]+")) {
-            sendStatus("Invalid package name: " + task.packageName);
-            return;
-        }
-
-        if (activeTasks.containsKey(task.taskId)
-                || pendingTasks.containsKey(task.taskId)
-                || containsQueuedTask(task.taskId)) {
-            sendStatus("Duplicate taskId: " + task.taskId);
-            return;
-        }
-
-        taskQueue.add(task);
-
-        Log.i(TAG,
-                "Task queued id=" + task.taskId
-                        + " package=" + task.packageName
-                        + " queueSize=" + taskQueue.size()
-        );
-
-        sendStatus("Task queued: " + task.taskId);
-
-        scheduleNextTasks();
     }
 
     
@@ -665,6 +638,10 @@ public class TaskControllerService extends Service {
                 );
 
                 sendStatus("Task finished: " + taskId);
+                if (taskQueue.isEmpty() && activeTasks.isEmpty()) {
+                    catalogRunActive = false;
+                    sendStatus("Task catalog completed");
+                }
 
                 scheduleNextTasks();
             });
@@ -827,6 +804,88 @@ public class TaskControllerService extends Service {
                     IpcProtocol.KEY_TASK_ID, ""
             );
         }
+    }
+
+    private boolean catalogRunActive = false;
+
+    @Override
+    public int onStartCommand(
+            Intent intent,
+            int flags,
+            int startId
+    ) {
+        if (intent == null
+                || !IpcProtocol.ACTION_RUN_TASKS.equals(
+                        intent.getAction())) {
+            return START_NOT_STICKY;
+        }
+
+        if (catalogRunActive) {
+            sendStatus("Task catalog is already running");
+            return START_NOT_STICKY;
+        }
+
+        List<Bundle> tasks = TaskCatalog.createTasks();
+
+        if (tasks.isEmpty()) {
+            sendStatus("Task catalog is empty");
+            return START_NOT_STICKY;
+        }
+
+        catalogRunActive = true;
+
+        int added = 0;
+
+        for (Bundle data : tasks) {
+            if (enqueueTask(data)) {
+                added++;
+            }
+        }
+
+        sendStatus(
+                "Task catalog submitted: "
+                        + added + "/" + tasks.size()
+        );
+
+        if (added == 0) {
+            catalogRunActive = false;
+            return START_NOT_STICKY;
+        }
+
+        scheduleNextTasks();
+
+        return START_NOT_STICKY;
+    }
+
+    private boolean enqueueTask(Bundle data) {
+        QueuedTask task = new QueuedTask(data);
+
+        if (task.packageName.isEmpty()
+                || task.taskId.isEmpty()) {
+            sendStatus("Invalid task definition");
+            return false;
+        }
+
+        if (!task.packageName.matches("[A-Za-z0-9_.]+")) {
+            sendStatus("Invalid package name: " + task.packageName);
+            return false;
+        }
+
+        if (activeTasks.containsKey(task.taskId)
+                || pendingTasks.containsKey(task.taskId)
+                || containsQueuedTask(task.taskId)) {
+            sendStatus("Duplicate taskId: " + task.taskId);
+            return false;
+        }
+
+        taskQueue.add(task);
+
+        Log.i(TAG,
+                "Task queued id=" + task.taskId
+                        + " package=" + task.packageName
+        );
+
+        return true;
     }
 
 }

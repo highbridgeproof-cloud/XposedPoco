@@ -238,9 +238,9 @@ public class MainActivity extends Activity {
         };
 
         int[] durationsMs = {
-                1000,
+                10000,
                 0,
-                2000,
+                3000,
                 0,
                 1000
         };

@@ -35,4 +35,6 @@ public final class IpcProtocol {
     public static final String KEY_STEP_INDEX = "stepIndex";
     public static final String KEY_ERROR = "error";
     public static final String KEY_TEXT = "text";
+
+    public static final String ACTION_RUN_TASKS = "org.modfs.xposedmenu.action.RUN_TASKS";
 }
