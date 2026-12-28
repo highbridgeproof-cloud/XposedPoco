@@ -26,6 +26,7 @@
             android:exported="true">
             <intent-filter>
                 <action android:name="org.modfs.xposedmenu.action.RUN_TASKS" />
+                <action android:name="org.modfs.xposedmenu.action.DUMP_CLICKABLES" />
             </intent-filter>
         </receiver>
 
