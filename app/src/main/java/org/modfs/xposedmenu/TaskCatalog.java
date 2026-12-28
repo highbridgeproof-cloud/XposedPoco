@@ -73,30 +73,40 @@ public final class TaskCatalog {
     }
 
     /**
-     * DUMP専用タスク。packageNameがnull/空なら登録済み2アプリを対象にする。
+     * DUMP専用タスク。
+     * packageName指定時は、そのパッケージを対象にする。
+     * 未指定時は従来の標準2アプリを対象にする。
      */
     public static List<Bundle> createDumpTasks(String packageName) {
         List<Bundle> tasks = new ArrayList<>();
 
-        addDumpTask(tasks, packageName,
-                "com.shogunstudios.poikatsuhakkosusumukun", "dump_hakkosusumukun");
-        addDumpTask(tasks, packageName,
-                "com.shogunstudios.poikatsukinokonoko", "dump_kinokonoko");
+        if (packageName != null && !packageName.trim().isEmpty()) {
+            String target = packageName.trim();
+            if (!target.matches("[A-Za-z0-9_.]+")) {
+                return tasks;
+            }
 
+            tasks.add(task(
+                    "dump_" + Integer.toHexString(target.hashCode()),
+                    target,
+                    120000,
+                    dumpClickables()
+            ));
+            return tasks;
+        }
+
+        addDumpTask(tasks,
+                "com.shogunstudios.poikatsuhakkosusumukun", "dump_hakkosusumukun");
+        addDumpTask(tasks,
+                "com.shogunstudios.poikatsukinokonoko", "dump_kinokonoko");
         return tasks;
     }
 
     private static void addDumpTask(
             List<Bundle> tasks,
-            String requestedPackage,
             String targetPackage,
             String taskId
     ) {
-        if (requestedPackage != null && !requestedPackage.isEmpty()
-                && !requestedPackage.equals(targetPackage)) {
-            return;
-        }
-
         tasks.add(task(
                 taskId,
                 targetPackage,
