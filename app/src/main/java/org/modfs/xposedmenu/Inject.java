@@ -18,7 +18,6 @@ import java.io.InputStream;
 import java.io.IOException;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
-import java.util.Arrays;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
@@ -27,11 +26,6 @@ import io.github.libxposed.api.XposedModule;
 import io.github.libxposed.api.XposedModuleInterface;
 
 public class Inject extends XposedModule {
-
-    private static final String[] TARGET_PACKAGES = {
-            "com.shogunstudios.poikatsuhakkosusumukun",
-            "com.shogunstudios.poikatsukinokonoko"
-    };
 
     private static final AtomicBoolean applicationHookInstalled =
             new AtomicBoolean(false);
@@ -120,10 +114,9 @@ public class Inject extends XposedModule {
         super.onPackageLoaded(param);
 
         String currentApp = param.getPackageName();
-        if (!Arrays.asList(TARGET_PACKAGES).contains(currentApp)) {
-            return;
-        }
 
+        // Xposed/LSPosedのモジュール適用スコープを対象アプリの選択境界とする。
+        // Unity Activityが確認されるまではnative runtimeをロードしない。
         String processName = Build.VERSION.SDK_INT >= 28
                 ? Application.getProcessName() : "";
 
