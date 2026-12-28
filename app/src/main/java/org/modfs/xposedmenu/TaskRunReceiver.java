@@ -11,20 +11,33 @@ public class TaskRunReceiver extends BroadcastReceiver {
 
     @Override
     public void onReceive(Context context, Intent intent) {
-        if (intent == null
-                || !IpcProtocol.ACTION_RUN_TASKS.equals(
-                        intent.getAction())) {
+        if (intent == null) {
             return;
         }
 
-        Log.i(TAG, "RUN_TASKS broadcast received");
+        String action = intent.getAction();
+        boolean runTasks = IpcProtocol.ACTION_RUN_TASKS.equals(action);
+        boolean dumpClickables = IpcProtocol.ACTION_DUMP_CLICKABLES.equals(action);
+        if (!runTasks && !dumpClickables) {
+            return;
+        }
+
+        Log.i(TAG, dumpClickables
+                ? "DUMP_CLICKABLES broadcast received"
+                : "RUN_TASKS broadcast received");
 
         Intent serviceIntent = new Intent(
                 context,
                 TaskControllerService.class
         );
 
-        serviceIntent.setAction(IpcProtocol.ACTION_RUN_TASKS);
+        serviceIntent.setAction(action);
+        if (dumpClickables) {
+            serviceIntent.putExtra(
+                    IpcProtocol.KEY_PACKAGE,
+                    intent.getStringExtra(IpcProtocol.KEY_PACKAGE)
+            );
+        }
 
         try {
             context.startService(serviceIntent);
