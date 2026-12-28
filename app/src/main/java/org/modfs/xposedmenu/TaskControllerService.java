@@ -214,20 +214,9 @@ public class TaskControllerService extends Service {
             return false;
         }
 
-        Set<String> allowedPackages = getAllowedPackages();
-
-        // UIでの事前登録がなくても、ソース内TaskCatalogに定義された
-        // パッケージからのAgent登録は許可する。
-        if (!allowedPackages.contains(claimedPackage)
-                && !TaskCatalog.containsPackage(claimedPackage)) {
-            Log.w(
-                    TAG,
-                    "Agent package is not in allowlist: " + claimedPackage
-                            + " allowed=" + allowedPackages
-            );
-            return false;
-        }
-
+        // AgentはLSPosedのモジュール適用スコープ内でのみ生成される。
+        // ここではUIDに実際に属するpackageかどうかを下段で照合し、
+        // TaskCatalogへの固定登録を要求しない。
         String[] packages =
                 getPackageManager().getPackagesForUid(uid);
 
