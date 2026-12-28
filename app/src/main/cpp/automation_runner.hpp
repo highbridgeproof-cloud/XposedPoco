@@ -38,7 +38,8 @@ struct AutomationStep {
     enum class Type {
         ClickComponent,
         Wait,
-        PriorityClick
+        PriorityClick,
+        DumpClickables
     };
 
     Type type = Type::Wait;
