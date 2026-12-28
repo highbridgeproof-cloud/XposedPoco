@@ -350,6 +350,39 @@ void TickAutomationRunner() {
         return;
     }
 
+    // ClickableObjects のみを収集し、従来のJSON形式をlogcatへ分割出力する。
+    if (step.type == AutomationStep::Type::DumpClickables) {
+        const std::string json = DumpClickableObjects();
+        constexpr std::size_t kLogChunkBytes = 3000;
+
+        LOGI("CLICKABLE_DUMP_BEGIN id=%s bytes=%zu", taskId.c_str(), json.size());
+        std::size_t offset = 0;
+        std::size_t chunkIndex = 0;
+        while (offset < json.size()) {
+            std::size_t end = std::min(offset + kLogChunkBytes, json.size());
+            // UTF-8の継続バイトから始まる位置で分割しない。
+            while (end < json.size() &&
+                   (static_cast<unsigned char>(json[end]) & 0xC0) == 0x80) {
+                --end;
+            }
+            if (end == offset) {
+                end = std::min(offset + kLogChunkBytes, json.size());
+            }
+            LOGI("CLICKABLE_DUMP_DATA id=%s part=%zu data=%.*s",
+                 taskId.c_str(), chunkIndex++,
+                 static_cast<int>(end - offset), json.data() + offset);
+            offset = end;
+        }
+        LOGI("CLICKABLE_DUMP_END id=%s parts=%zu", taskId.c_str(), chunkIndex);
+
+        std::lock_guard<std::mutex> lock(g_mutex);
+        if (g_running && g_running->task.id == taskId &&
+            g_running->stepIndex == stepIndex) {
+            ++g_running->stepIndex;
+        }
+        return;
+    }
+
     // PriorityClick は毎回最新のクリック可能オブジェクトを再取得する。
     if (step.type == AutomationStep::Type::PriorityClick) {
         const auto scanNow = Clock::now();
