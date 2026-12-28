@@ -356,10 +356,9 @@ void TickAutomationRunner() {
         std::string collectError;
 
         if (!CollectClickableObjects(objects, collectError)) {
-            LOGI("CLICKABLE_DUMP_BEGIN id=%s count=0", taskId.c_str());
-            LOGE("CLICKABLE_DUMP_ERROR id=%s error=%s",
-                 taskId.c_str(), collectError.c_str());
-            LOGI("CLICKABLE_DUMP_END id=%s count=0", taskId.c_str());
+            LOGDUMP("CLICKABLE_DUMP_BEGIN id=%s count=0", taskId.c_str());
+            LOGDUMP("CLICKABLE_DUMP_ERROR id=%s error=%s",taskId.c_str(), collectError.c_str());
+            LOGDUMP("CLICKABLE_DUMP_END id=%s count=0", taskId.c_str());
         } else {
             auto escapeJson = [](const std::string& value) {
                 std::string escaped;
@@ -387,8 +386,7 @@ void TickAutomationRunner() {
                 return escaped;
             };
 
-            LOGI("CLICKABLE_DUMP_BEGIN id=%s count=%zu",
-                 taskId.c_str(), objects.size());
+            LOGDUMP("BEGIN id=%s count=%zu",taskId.c_str(), objects.size());
 
             for (std::size_t i = 0; i < objects.size(); ++i) {
                 const auto& object = objects[i];
@@ -405,12 +403,10 @@ void TickAutomationRunner() {
                 }
                 json += "]}";
 
-                LOGI("CLICKABLE_DUMP_OBJECT id=%s index=%zu data=%s",
-                     taskId.c_str(), i, json.c_str());
+                LOGDUMP("%s", json.c_str());
             }
 
-            LOGI("CLICKABLE_DUMP_END id=%s count=%zu",
-                 taskId.c_str(), objects.size());
+            LOGDUMP("END id=%s count=%zu",taskId.c_str(), objects.size());
         }
 
         std::lock_guard<std::mutex> lock(g_mutex);
