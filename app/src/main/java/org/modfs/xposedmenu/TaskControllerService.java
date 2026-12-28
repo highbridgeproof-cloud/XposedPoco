@@ -37,6 +37,8 @@ public class TaskControllerService extends Service {
     private final Queue<QueuedTask> taskQueue = new ArrayDeque<>();
     private final Map<String, DisplaySlot> activeTasks = new HashMap<>();
     private final Map<String, QueuedTask> pendingTasks = new HashMap<>();
+    // 通常タスクのDisplay/force-stop管理を使わない、単発DUMPの追跡。
+    private final Map<String, String> standaloneDumpTasks = new HashMap<>();
     private static final long AGENT_WAIT_TIMEOUT_MS = 100000;
     // 古い非同期display検出結果が、後から開始した再検出結果を上書きしないための世代番号。
     private int displayInspectionGeneration = 0;
@@ -655,24 +657,22 @@ public class TaskControllerService extends Service {
             return;
         }
 
+        String standalonePackage = standaloneDumpTasks.get(taskId);
+        boolean standaloneDump = packageName.equals(standalonePackage);
         DisplaySlot slot = activeTasks.get(taskId);
 
-        if (slot == null
-                || !packageName.equals(slot.packageName)) {
-            Log.w(TAG,
-                    "Rejected result for unknown task: " + taskId
-            );
+        if (!standaloneDump
+                && (slot == null || !packageName.equals(slot.packageName))) {
+            Log.w(TAG, "Rejected result for unknown task: " + taskId);
             return;
         }
 
         int status = msg.getData().getInt(
                 IpcProtocol.KEY_STATUS, -1
         );
-
         int stepIndex = msg.getData().getInt(
                 IpcProtocol.KEY_STEP_INDEX, 0
         );
-
         String error = msg.getData().getString(
                 IpcProtocol.KEY_ERROR, ""
         );
@@ -684,24 +684,87 @@ public class TaskControllerService extends Service {
                         + " error=" + error
         );
 
-        // UIへ結果を転送
         for (Messenger client : new ArrayList<>(uiClients)) {
             try {
                 Message result = Message.obtain(
                         null,
                         IpcProtocol.MSG_UI_RESULT
                 );
-
                 result.setData(new Bundle(msg.getData()));
                 client.send(result);
-
             } catch (RemoteException e) {
                 uiClients.remove(client);
             }
         }
 
-        // 結果を受信したのでアプリを終了してDisplayを解放
+        if (standaloneDump) {
+            standaloneDumpTasks.remove(taskId);
+            sendStatus("ClickableObjects dump finished: " + packageName
+                    + " status=" + status);
+            // DUMPはアプリもDisplayも終了・解放しない。
+            return;
+        }
+
         finishTask(taskId, true);
+    }
+
+    private void dispatchStandaloneDumps(String requestedPackage) {
+        List<Bundle> dumpTasks = TaskCatalog.createDumpTasks(requestedPackage);
+        if (dumpTasks.isEmpty()) {
+            sendStatus("No matching package for ClickableObjects dump");
+            return;
+        }
+
+        int dispatched = 0;
+        for (Bundle data : dumpTasks) {
+            String packageName = data.getString(IpcProtocol.KEY_PACKAGE, "");
+            AgentRecord agent = agents.get(packageName);
+
+            if (agent == null || !agent.ready) {
+                sendStatus("DUMP skipped; running Agent is not ready: "
+                        + packageName);
+                continue;
+            }
+
+            String baseTaskId = data.getString(IpcProtocol.KEY_TASK_ID, "dump");
+            String taskId = baseTaskId + "_" + System.currentTimeMillis();
+            data.putString(IpcProtocol.KEY_TASK_ID, taskId);
+
+            try {
+                Message taskMessage = Message.obtain(
+                        null,
+                        IpcProtocol.MSG_AGENT_SUBMIT_TASK
+                );
+                taskMessage.setData(new Bundle(data));
+                taskMessage.replyTo = serviceMessenger;
+
+                standaloneDumpTasks.put(taskId, packageName);
+                agent.messenger.send(taskMessage);
+                dispatched++;
+
+                Log.i(TAG, "Standalone DUMP dispatched id=" + taskId
+                        + " package=" + packageName);
+                sendStatus("ClickableObjects dump started: " + packageName);
+
+                handler.postDelayed(() -> {
+                    if (standaloneDumpTasks.remove(taskId) != null) {
+                        Log.e(TAG, "Standalone DUMP timed out: " + taskId);
+                        sendStatus("ClickableObjects dump timed out: "
+                                + packageName);
+                    }
+                }, 135000L);
+            } catch (RemoteException e) {
+                standaloneDumpTasks.remove(taskId);
+                Log.e(TAG, "Failed to dispatch standalone DUMP: "
+                        + packageName, e);
+                sendStatus("ClickableObjects dump dispatch failed: "
+                        + packageName);
+            }
+        }
+
+        sendStatus("Standalone ClickableObjects DUMP dispatched: "
+                + dispatched + "/" + dumpTasks.size()
+                + " (running apps only)");
     }
 
     private void finishTask(String taskId, boolean stopApp) {
@@ -967,6 +1030,14 @@ public class TaskControllerService extends Service {
                 IpcProtocol.ACTION_DUMP_CLICKABLES.equals(intent.getAction());
         if (!dumpClickables
                 && !IpcProtocol.ACTION_RUN_TASKS.equals(intent.getAction())) {
+            return START_NOT_STICKY;
+        }
+
+        // DUMPは既に起動中のUnityプロセスへ直接送信する。
+        // Display再検出・アプリ起動・通常タスク終了処理は一切通さない。
+        if (dumpClickables) {
+            dispatchStandaloneDumps(
+                    intent.getStringExtra(IpcProtocol.KEY_PACKAGE));
             return START_NOT_STICKY;
         }
 
