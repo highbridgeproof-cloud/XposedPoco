@@ -1053,15 +1053,10 @@ public class TaskControllerService extends Service {
             return START_NOT_STICKY;
         }
 
-        List<Bundle> tasks = dumpClickables
-                ? TaskCatalog.createDumpTasks(
-                        intent.getStringExtra(IpcProtocol.KEY_PACKAGE))
-                : TaskCatalog.createTasks();
+        List<Bundle> tasks = TaskCatalog.createTasks();
 
         if (tasks.isEmpty()) {
-            sendStatus(dumpClickables
-                    ? "No matching package for ClickableObjects dump"
-                    : "Task catalog is empty");
+            sendStatus("Task catalog is empty");
             return START_NOT_STICKY;
         }
 
@@ -1075,11 +1070,8 @@ public class TaskControllerService extends Service {
             }
         }
 
-        sendStatus(
-                (dumpClickables ? "ClickableObjects dump queued: "
-                        : "Task catalog submitted: ")
-                        + added + "/" + tasks.size()
-        );
+        sendStatus("Task catalog submitted: "
+                + added + "/" + tasks.size());
 
         if (added == 0) {
             catalogRunActive = false;
