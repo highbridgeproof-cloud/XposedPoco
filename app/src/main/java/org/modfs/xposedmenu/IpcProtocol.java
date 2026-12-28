@@ -40,4 +40,6 @@ public final class IpcProtocol {
     public static final String KEY_TEXT = "text";
 
     public static final String ACTION_RUN_TASKS = "org.modfs.xposedmenu.action.RUN_TASKS";
+    public static final String ACTION_DUMP_CLICKABLES =
+            "org.modfs.xposedmenu.action.DUMP_CLICKABLES";
 }
