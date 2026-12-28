@@ -38,6 +38,8 @@ public class TaskControllerService extends Service {
     private final Map<String, DisplaySlot> activeTasks = new HashMap<>();
     private final Map<String, QueuedTask> pendingTasks = new HashMap<>();
     private static final long AGENT_WAIT_TIMEOUT_MS = 100000;
+    // 古い非同期display検出結果が、後から開始した再検出結果を上書きしないための世代番号。
+    private int displayInspectionGeneration = 0;
 
     private Messenger serviceMessenger;
 
@@ -843,37 +845,50 @@ public class TaskControllerService extends Service {
     }
 
     private void inspectVirtualDisplays() {
-        new Thread(() -> {
-            try {               
+        inspectVirtualDisplays(null);
+    }
 
+    /**
+     * 現在のoverlay displayを再検出する。
+     * onCompleteはdisplay slotの更新後にHandler(main thread)上で呼び出す。
+     */
+    private void inspectVirtualDisplays(Runnable onComplete) {
+        final int generation = ++displayInspectionGeneration;
+
+        new Thread(() -> {
+            try {
                 RootShell.Result display = RootShell.exec(
                         "dumpsys display",
                         10000
                 );
                 List<Integer> displayIds = parseOverlayDisplayIds(display.output);
-                Log.i(TAG, "Overlay Display IDs: " + displayIds);
+                Log.i(TAG, "Overlay Display IDs (generation="
+                        + generation + "): " + displayIds);
+
                 handler.post(() -> {
+                    // 後から開始した検出がある場合、古い結果は破棄する。
+                    if (generation != displayInspectionGeneration) {
+                        Log.i(TAG, "Ignoring stale display inspection: "
+                                + generation);
+                        return;
+                    }
+
                     initializeDisplaySlots(displayIds);
-                    scheduleNextTasks();
+
+                    if (onComplete != null) {
+                        onComplete.run();
+                    }
                 });
-                /*
-                RootShell.Result config = RootShell.exec(
-                        "settings get global overlay_display_devices",
-                        5000
-                );
-
-                Log.i(TAG, "===== OVERLAY DISPLAY CONFIG =====");
-                Log.i(TAG, config.output);
-
-                Log.i(TAG, "===== DISPLAY DUMP =====");
-                Log.i(TAG, display.output);
-                */
-
-
             } catch (Exception e) {
                 Log.e(TAG, "Display inspection failed", e);
+                handler.post(() -> {
+                    if (generation == displayInspectionGeneration
+                            && onComplete != null) {
+                        sendStatus("Display inspection failed: " + e);
+                    }
+                });
             }
-        }).start();
+        }, "InspectVirtualDisplays-" + generation).start();
     }
 
     private List<Integer> parseOverlayDisplayIds(String dump) {
@@ -953,6 +968,13 @@ public class TaskControllerService extends Service {
             return START_NOT_STICKY;
         }
 
+        // 実行中の手動タスクなどがある状態でslotを作り直すと、
+        // 使用中Displayとの対応が崩れるため、カタログ開始を拒否する。
+        if (!activeTasks.isEmpty() || !taskQueue.isEmpty()) {
+            sendStatus("Cannot start task catalog while tasks are active or queued");
+            return START_NOT_STICKY;
+        }
+
         List<Bundle> tasks = TaskCatalog.createTasks();
 
         if (tasks.isEmpty()) {
@@ -980,7 +1002,14 @@ public class TaskControllerService extends Service {
             return START_NOT_STICKY;
         }
 
-        scheduleNextTasks();
+        // catalog開始時点のoverlay display構成を取り直してから割り当てる。
+        inspectVirtualDisplays(() -> {
+            if (displaySlots.isEmpty()) {
+                sendStatus("No overlay display found; task catalog is waiting");
+                return;
+            }
+            scheduleNextTasks();
+        });
 
         return START_NOT_STICKY;
     }
