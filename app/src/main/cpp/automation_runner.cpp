@@ -367,16 +367,16 @@ void TickAutomationRunner() {
                 static constexpr char hex[] = "0123456789abcdef";
                 for (unsigned char c : value) {
                     switch (c) {
-                        case '"':  escaped += "\\\""; break;
-                        case '\\\\': escaped += "\\\\\\\\"; break;
-                        case '\\b': escaped += "\\\\b"; break;
-                        case '\\f': escaped += "\\\\f"; break;
-                        case '\\n': escaped += "\\\\n"; break;
-                        case '\\r': escaped += "\\\\r"; break;
-                        case '\\t': escaped += "\\\\t"; break;
+                        case '"':  escaped += R"(\")"; break;
+                        case '\\': escaped += R"(\\)"; break;
+                        case '\b': escaped += R"(\b)"; break;
+                        case '\f': escaped += R"(\f)"; break;
+                        case '\n': escaped += R"(\n)"; break;
+                        case '\r': escaped += R"(\r)"; break;
+                        case '\t': escaped += R"(\t)"; break;
                         default:
                             if (c < 0x20) {
-                                escaped += "\\\\u00";
+                                escaped += R"(\u00)";
                                 escaped += hex[(c >> 4) & 0x0f];
                                 escaped += hex[c & 0x0f];
                             } else {
@@ -393,11 +393,11 @@ void TickAutomationRunner() {
             for (std::size_t i = 0; i < objects.size(); ++i) {
                 const auto& object = objects[i];
                 std::string json =
-                    "{\\"name\\":\\"" + escapeJson(object.name) +
-                    "\\",\\"path\\":\\"" + escapeJson(object.path) +
-                    "\\",\\"active\\":true,\\"visible\\":" +
+                    R"({"name":")" + escapeJson(object.name) +
+                    R"(","path":")" + escapeJson(object.path) +
+                    R"(","active":true,"visible":)" +
                     std::string(object.visible ? "true" : "false") +
-                    ",\\"clickable\\":true,\\"componentTypes\\":[";
+                    R"(,"clickable":true,"componentTypes":[)";
 
                 for (std::size_t j = 0; j < object.componentTypes.size(); ++j) {
                     if (j != 0) json += ',';
