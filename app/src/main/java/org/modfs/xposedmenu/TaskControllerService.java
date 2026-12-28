@@ -959,9 +959,14 @@ public class TaskControllerService extends Service {
             int flags,
             int startId
     ) {
-        if (intent == null
-                || !IpcProtocol.ACTION_RUN_TASKS.equals(
-                        intent.getAction())) {
+        if (intent == null) {
+            return START_NOT_STICKY;
+        }
+
+        final boolean dumpClickables =
+                IpcProtocol.ACTION_DUMP_CLICKABLES.equals(intent.getAction());
+        if (!dumpClickables
+                && !IpcProtocol.ACTION_RUN_TASKS.equals(intent.getAction())) {
             return START_NOT_STICKY;
         }
 
@@ -977,10 +982,15 @@ public class TaskControllerService extends Service {
             return START_NOT_STICKY;
         }
 
-        List<Bundle> tasks = TaskCatalog.createTasks();
+        List<Bundle> tasks = dumpClickables
+                ? TaskCatalog.createDumpTasks(
+                        intent.getStringExtra(IpcProtocol.KEY_PACKAGE))
+                : TaskCatalog.createTasks();
 
         if (tasks.isEmpty()) {
-            sendStatus("Task catalog is empty");
+            sendStatus(dumpClickables
+                    ? "No matching package for ClickableObjects dump"
+                    : "Task catalog is empty");
             return START_NOT_STICKY;
         }
 
@@ -995,7 +1005,8 @@ public class TaskControllerService extends Service {
         }
 
         sendStatus(
-                "Task catalog submitted: "
+                (dumpClickables ? "ClickableObjects dump queued: "
+                        : "Task catalog submitted: ")
                         + added + "/" + tasks.size()
         );
 
