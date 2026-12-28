@@ -350,30 +350,68 @@ void TickAutomationRunner() {
         return;
     }
 
-    // ClickableObjects のみを収集し、従来のJSON形式をlogcatへ分割出力する。
+    // ClickableObject を1件ずつ独立したJSONとしてlogcatへ出力する。
     if (step.type == AutomationStep::Type::DumpClickables) {
-        const std::string json = DumpClickableObjects();
-        constexpr std::size_t kLogChunkBytes = 3000;
+        std::vector<ClickableObject> objects;
+        std::string collectError;
 
-        LOGI("CLICKABLE_DUMP_BEGIN id=%s bytes=%zu", taskId.c_str(), json.size());
-        std::size_t offset = 0;
-        std::size_t chunkIndex = 0;
-        while (offset < json.size()) {
-            std::size_t end = std::min(offset + kLogChunkBytes, json.size());
-            // UTF-8の継続バイトから始まる位置で分割しない。
-            while (end < json.size() &&
-                   (static_cast<unsigned char>(json[end]) & 0xC0) == 0x80) {
-                --end;
+        if (!CollectClickableObjects(objects, collectError)) {
+            LOGI("CLICKABLE_DUMP_BEGIN id=%s count=0", taskId.c_str());
+            LOGE("CLICKABLE_DUMP_ERROR id=%s error=%s",
+                 taskId.c_str(), collectError.c_str());
+            LOGI("CLICKABLE_DUMP_END id=%s count=0", taskId.c_str());
+        } else {
+            auto escapeJson = [](const std::string& value) {
+                std::string escaped;
+                escaped.reserve(value.size() + 8);
+                static constexpr char hex[] = "0123456789abcdef";
+                for (unsigned char c : value) {
+                    switch (c) {
+                        case '"':  escaped += "\\\""; break;
+                        case '\\\\': escaped += "\\\\\\\\"; break;
+                        case '\\b': escaped += "\\\\b"; break;
+                        case '\\f': escaped += "\\\\f"; break;
+                        case '\\n': escaped += "\\\\n"; break;
+                        case '\\r': escaped += "\\\\r"; break;
+                        case '\\t': escaped += "\\\\t"; break;
+                        default:
+                            if (c < 0x20) {
+                                escaped += "\\\\u00";
+                                escaped += hex[(c >> 4) & 0x0f];
+                                escaped += hex[c & 0x0f];
+                            } else {
+                                escaped += static_cast<char>(c);
+                            }
+                    }
+                }
+                return escaped;
+            };
+
+            LOGI("CLICKABLE_DUMP_BEGIN id=%s count=%zu",
+                 taskId.c_str(), objects.size());
+
+            for (std::size_t i = 0; i < objects.size(); ++i) {
+                const auto& object = objects[i];
+                std::string json =
+                    "{\\"name\\":\\"" + escapeJson(object.name) +
+                    "\\",\\"path\\":\\"" + escapeJson(object.path) +
+                    "\\",\\"active\\":true,\\"visible\\":" +
+                    std::string(object.visible ? "true" : "false") +
+                    ",\\"clickable\\":true,\\"componentTypes\\":[";
+
+                for (std::size_t j = 0; j < object.componentTypes.size(); ++j) {
+                    if (j != 0) json += ',';
+                    json += "\\\"" + escapeJson(object.componentTypes[j]) + "\\"";
+                }
+                json += "]}";
+
+                LOGI("CLICKABLE_DUMP_OBJECT id=%s index=%zu data=%s",
+                     taskId.c_str(), i, json.c_str());
             }
-            if (end == offset) {
-                end = std::min(offset + kLogChunkBytes, json.size());
-            }
-            LOGI("CLICKABLE_DUMP_DATA id=%s part=%zu data=%.*s",
-                 taskId.c_str(), chunkIndex++,
-                 static_cast<int>(end - offset), json.data() + offset);
-            offset = end;
+
+            LOGI("CLICKABLE_DUMP_END id=%s count=%zu",
+                 taskId.c_str(), objects.size());
         }
-        LOGI("CLICKABLE_DUMP_END id=%s parts=%zu", taskId.c_str(), chunkIndex);
 
         std::lock_guard<std::mutex> lock(g_mutex);
         if (g_running && g_running->task.id == taskId &&
