@@ -101,7 +101,6 @@ public final class TaskCatalog {
                 taskId,
                 targetPackage,
                 120000,
-                waitMs(1000),
                 dumpClickables()
         ));
     }
