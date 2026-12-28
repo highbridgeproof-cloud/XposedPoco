@@ -345,6 +345,9 @@ Java_org_modfs_xposedmenu_NativeAutomation_nativeSubmitTaskJson(
             if (component) env->DeleteLocalRef(component);
             if (target) env->DeleteLocalRef(target);
 
+        } else if (type == "DUMP_CLICKABLES") {
+            step.type = XposedPoco::AutomationStep::Type::DumpClickables;
+
         } else if (type == "PRIORITY_CLICK") {
             step.type = XposedPoco::AutomationStep::Type::PriorityClick;
             auto& config = step.priorityClick;
