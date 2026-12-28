@@ -884,6 +884,8 @@ public class TaskControllerService extends Service {
                 handler.post(() -> {
                     if (generation == displayInspectionGeneration
                             && onComplete != null) {
+                        taskQueue.clear();
+                        catalogRunActive = false;
                         sendStatus("Display inspection failed: " + e);
                     }
                 });
@@ -1005,7 +1007,9 @@ public class TaskControllerService extends Service {
         // catalog開始時点のoverlay display構成を取り直してから割り当てる。
         inspectVirtualDisplays(() -> {
             if (displaySlots.isEmpty()) {
-                sendStatus("No overlay display found; task catalog is waiting");
+                taskQueue.clear();
+                catalogRunActive = false;
+                sendStatus("No overlay display found; task catalog cancelled");
                 return;
             }
             scheduleNextTasks();
