@@ -1,11 +1,14 @@
 package org.modfs.xposedmenu;
 
+import android.app.Activity;
 import android.app.Application;
 import android.content.Context;
 import android.content.pm.ApplicationInfo;
 import android.os.Build;
+import android.os.Bundle;
 import android.os.Process;
 import android.util.Log;
+
 import androidx.annotation.NonNull;
 
 import java.io.File;
@@ -13,10 +16,10 @@ import java.io.FileNotFoundException;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.IOException;
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.Arrays;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.Objects;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
@@ -30,7 +33,15 @@ public class Inject extends XposedModule {
             "com.shogunstudios.poikatsukinokonoko"
     };
 
-   
+    private static final AtomicBoolean applicationHookInstalled =
+            new AtomicBoolean(false);
+    private static final AtomicBoolean unityLifecycleCallbackRegistered =
+            new AtomicBoolean(false);
+    private static final AtomicBoolean nativeInjectionStarted =
+            new AtomicBoolean(false);
+    private static final AtomicBoolean nonUnityResumeLogged =
+            new AtomicBoolean(false);
+
     private String extractNativeLibrary(PackageLoadedParam param)
             throws Exception {
 
@@ -47,46 +58,32 @@ public class Inject extends XposedModule {
         File tempFile = new File(cacheDir, "libxposedmenu.so.tmp");
 
         try (ZipFile apk = new ZipFile(moduleInfo.sourceDir)) {
-
             ZipEntry selectedEntry = null;
-
-            // 現在のプロセスの bitness に合う ABI を探す
             boolean process64Bit = Process.is64Bit();
 
             for (String abi : Build.SUPPORTED_ABIS) {
                 boolean abi64Bit =
-                        abi.equals("arm64-v8a")
-                        || abi.equals("x86_64");
+                        abi.equals("arm64-v8a") || abi.equals("x86_64");
+                if (abi64Bit != process64Bit) continue;
 
-                if (abi64Bit != process64Bit) {
-                    continue;
-                }
-
-                String entryName =
-                        "lib/" + abi + "/libxposedmenu.so";
-
+                String entryName = "lib/" + abi + "/libxposedmenu.so";
                 ZipEntry entry = apk.getEntry(entryName);
-
                 if (entry != null) {
                     selectedEntry = entry;
-                    Log.i("XposedMenu", "Selected ABI: " + abi);
+                    log(Log.INFO, "XposedMenu", "Selected ABI: " + abi);
                     break;
                 }
             }
 
             if (selectedEntry == null) {
                 throw new FileNotFoundException(
-                        "libxposedmenu.so not found for process ABI"
-                );
+                        "libxposedmenu.so not found for process ABI");
             }
 
-            try (
-                InputStream in = apk.getInputStream(selectedEntry);
-                FileOutputStream out = new FileOutputStream(tempFile)
-            ) {
+            try (InputStream in = apk.getInputStream(selectedEntry);
+                 FileOutputStream out = new FileOutputStream(tempFile)) {
                 byte[] buffer = new byte[8192];
                 int length;
-
                 while ((length = in.read(buffer)) != -1) {
                     out.write(buffer, 0, length);
                 }
@@ -95,20 +92,15 @@ public class Inject extends XposedModule {
             if (soFile.exists() && !soFile.delete()) {
                 throw new IOException("Failed to replace old library");
             }
-
             if (!tempFile.renameTo(soFile)) {
                 throw new IOException("Failed to rename temporary library");
             }
-
             if (!soFile.setWritable(false, false)) {
-                throw new IOException(
-                        "Failed to remove write permission: " + soFile
-                );
+                throw new IOException("Failed to remove write permission: " + soFile);
             }
 
             soFile.setReadable(true, true);
             soFile.setExecutable(true, true);
-
             return soFile.getAbsolutePath();
         }
     }
@@ -117,39 +109,35 @@ public class Inject extends XposedModule {
         super();
     }
 
-    // 【修正1】コンストラクタの引数を base だけに変更
-    public Inject(@NonNull XposedModuleInterface base, @NonNull XposedModuleInterface.ModuleLoadedParam param) {
-        super(); // libxposedの親クラスはbaseのみを要求します
+    public Inject(
+            @NonNull XposedModuleInterface base,
+            @NonNull XposedModuleInterface.ModuleLoadedParam param) {
+        super();
     }
 
-    // ターゲットアプリのプロセスが起動すると自動的に呼ばれます
     @Override
     public void onPackageLoaded(@NonNull PackageLoadedParam param) {
         super.onPackageLoaded(param);
 
-
-
-        // 1. 動的に現在ロードされたパッケージ名を取得
         String currentApp = param.getPackageName();
-        if ("org.modfs.xposedmenu".equals(currentApp)) {
-            return;
-        }     
         if (!Arrays.asList(TARGET_PACKAGES).contains(currentApp)) {
             return;
-        }    
-
-        // 2. プロセス名も取得して、WebView などのシステムコンポーネントプロセスであれば完全に除外（スルー）する
-        String processName = android.os.Build.VERSION.SDK_INT >= 28 ? android.app.Application.getProcessName() : "";
-        
-        if (currentApp.contains("webview") || processName.contains("webview") || processName.contains("privileged")) {
-            return; // WebView やシステム権限プロセスなら即座に処理をスキップ
         }
 
-        // 3. 多重ロードの防止（パッケージごとに管理するか、簡易的にフラグチェック）
-        
-        try {
-            String pathname = extractNativeLibrary(param);
+        String processName = Build.VERSION.SDK_INT >= 28
+                ? Application.getProcessName() : "";
 
+        if (processName != null
+                && (processName.contains("webview")
+                || processName.contains("privileged"))) {
+            log(Log.INFO, "XposedPoco",
+                    "Skipping non-target process: package=" + currentApp
+                            + " process=" + processName);
+            return;
+        }
+
+        try {
+            String nativeLibraryPath = extractNativeLibrary(param);
             ClassLoader targetClassLoader = param.getDefaultClassLoader();
 
             if (targetClassLoader == null) {
@@ -158,161 +146,209 @@ public class Inject extends XposedModule {
                 return;
             }
 
-            System.load(pathname);
-
-            log(Log.INFO, "XposedMenu",
-                    "Successfully loaded libxposedmenu.so: " + pathname);
-
-            installApplicationAttachHook(currentApp);
-
-            log(Log.INFO, "XposedMenu", "Successfully injected libxposedmenu.so into " + currentApp);
+            // ここではネイティブライブラリをロードしない。
+            // Application.attach後にUnity Activityを検出してからロードする。
+            installApplicationAttachHook(currentApp, nativeLibraryPath);
+            log(Log.INFO, "XposedPoco",
+                    "Deferred native injection until Unity Activity resumes: "
+                            + currentApp + " process=" + processName);
 
         } catch (Throwable t) {
-            log(Log.ERROR, "XposedMenu", "Failed to inject menu into " + currentApp + ": " + t.getMessage());
+            log(Log.ERROR, "XposedMenu",
+                    "Failed to prepare injection for " + currentApp + ": " + t);
             t.printStackTrace();
         }
-        
     }
 
-    private static final AtomicBoolean agentHookInstalled =
-            new AtomicBoolean(false);
+    private void installApplicationAttachHook(
+            String packageName,
+            String nativeLibraryPath) {
 
-    private void installApplicationAttachHook(String packageName) {
-        if (!agentHookInstalled.compareAndSet(false, true)) {
+        if (!applicationHookInstalled.compareAndSet(false, true)) {
             return;
         }
 
         try {
             Method attach = Application.class.getDeclaredMethod(
-                    "attach",
-                    Context.class
-            );
+                    "attach", Context.class);
 
             hook(attach).intercept(chain -> {
-
-                log(
-                        Log.INFO,
-                        "XposedPoco",
-                        "Application.attach BEFORE proceed"
-                );
-
                 Object result = chain.proceed();
-
-                log(
-                        Log.INFO,
-                        "XposedPoco",
-                        "Application.attach AFTER proceed"
-                );
-
                 Application application =
                         (Application) chain.getThisObject();
-                installUnityFocusHook(application, packageName);        
 
-                log(
-                        Log.INFO,
-                        "XposedPoco",
-                        "Application instance="
-                                + application.getClass().getName()
-                );
-
-                try {
-                    AgentConnection.start(application);
-
-                    log(
-                            Log.INFO,
-                            "XposedPoco",
-                            "AgentConnection.start returned"
-                    );
-
-                } catch (Throwable t) {
-                    log(
-                            Log.ERROR,
-                            "XposedPoco",
-                            "AgentConnection.start failed: " + t
-                    );
-                }
-
+                registerUnityLifecycleCallback(
+                        application, packageName, nativeLibraryPath);
                 return result;
             });
 
-            log(
-                    Log.INFO,
-                    "XposedPoco",
-                    "Application.attach hook installed for " + packageName
-            );
+            log(Log.INFO, "XposedPoco",
+                    "Application.attach hook installed for " + packageName);
 
         } catch (Throwable t) {
-            agentHookInstalled.set(false);
-
-            log(
-                    Log.ERROR,
-                    "XposedPoco",
-                    "Failed to install Application.attach hook: " + t
-            );
+            applicationHookInstalled.set(false);
+            log(Log.ERROR, "XposedPoco",
+                    "Failed to install Application.attach hook: " + t);
         }
     }
 
-    private static final AtomicBoolean unityFocusHookInstalled =
-        new AtomicBoolean(false);
+    private void registerUnityLifecycleCallback(
+            Application application,
+            String packageName,
+            String nativeLibraryPath) {
+
+        if (!unityLifecycleCallbackRegistered.compareAndSet(false, true)) {
+            return;
+        }
+
+        application.registerActivityLifecycleCallbacks(
+                new Application.ActivityLifecycleCallbacks() {
+                    @Override
+                    public void onActivityResumed(@NonNull Activity activity) {
+                        if (nativeInjectionStarted.get()) return;
+
+                        if (!isUnityActivity(application, activity)) {
+                            if (nonUnityResumeLogged.compareAndSet(false, true)) {
+                                log(Log.INFO, "XposedPoco",
+                                        "Resumed Activity is not Unity; native init skipped: "
+                                                + activity.getClass().getName());
+                            }
+                            return;
+                        }
+
+                        if (!nativeInjectionStarted.compareAndSet(false, true)) {
+                            return;
+                        }
+
+                        log(Log.INFO, "XposedPoco",
+                                "Unity Activity confirmed: "
+                                        + activity.getClass().getName()
+                                        + " package=" + packageName
+                                        + " -> loading native runtime");
+
+                        try {
+                            System.load(nativeLibraryPath);
+                            log(Log.INFO, "XposedPoco",
+                                    "Successfully loaded libxposedmenu.so: "
+                                            + nativeLibraryPath);
+
+                            installUnityFocusHook(application, packageName);
+                            AgentConnection.start(application);
+
+                            log(Log.INFO, "XposedPoco",
+                                    "Unity Agent startup requested: " + packageName);
+                        } catch (Throwable t) {
+                            nativeInjectionStarted.set(false);
+                            log(Log.ERROR, "XposedPoco",
+                                    "Unity native injection failed: " + packageName
+                                            + " " + t);
+                        }
+                    }
+
+                    @Override public void onActivityCreated(
+                            @NonNull Activity activity, Bundle state) {}
+                    @Override public void onActivityStarted(@NonNull Activity activity) {}
+                    @Override public void onActivityPaused(@NonNull Activity activity) {}
+                    @Override public void onActivityStopped(@NonNull Activity activity) {}
+                    @Override public void onActivitySaveInstanceState(
+                            @NonNull Activity activity, @NonNull Bundle state) {}
+                    @Override public void onActivityDestroyed(@NonNull Activity activity) {}
+                });
+
+        log(Log.INFO, "XposedPoco",
+                "Unity Activity lifecycle detection registered: " + packageName);
+    }
+
+    private boolean isUnityActivity(
+            Application application,
+            Activity activity) {
+
+        ClassLoader classLoader = activity.getClassLoader();
+        final Class<?> unityPlayerClass;
+
+        try {
+            unityPlayerClass = Class.forName(
+                    "com.unity3d.player.UnityPlayer",
+                    false,
+                    classLoader);
+        } catch (Throwable ignored) {
+            return false;
+        }
+
+        // UnityPlayer.currentActivity が現在のActivityを指していることを優先条件にする。
+        try {
+            Field currentActivity = unityPlayerClass.getDeclaredField("currentActivity");
+            currentActivity.setAccessible(true);
+            Object current = currentActivity.get(null);
+            if (current == activity) {
+                return true;
+            }
+            if (current != null) {
+                return false;
+            }
+        } catch (NoSuchFieldException ignored) {
+            // Unityのバージョン差を考慮してActivity側のUnityPlayerフィールドも調べる。
+        } catch (Throwable t) {
+            log(Log.WARN, "XposedPoco",
+                    "Could not inspect UnityPlayer.currentActivity: " + t);
+        }
+
+        // currentActivityが公開されないUnityでは、Activityの継承関係と
+        // mUnityPlayer等のフィールドからUnity Activityであることを確認する。
+        for (Class<?> type = activity.getClass();
+             type != null && type != Activity.class;
+             type = type.getSuperclass()) {
+
+            if ("com.unity3d.player.UnityPlayerActivity".equals(type.getName())) {
+                return true;
+            }
+
+            for (Field field : type.getDeclaredFields()) {
+                try {
+                    if (unityPlayerClass.isAssignableFrom(field.getType())) {
+                        field.setAccessible(true);
+                        if (field.get(activity) != null) {
+                            return true;
+                        }
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+
+        return false;
+    }
 
     private void installUnityFocusHook(
             Application application,
             String packageName) {
 
-        if (!unityFocusHookInstalled.compareAndSet(false, true)) {
-            return;
-        }
-
         try {
             ClassLoader classLoader = application.getClassLoader();
-
             Class<?> unityPlayerClass = Class.forName(
                     "com.unity3d.player.UnityPlayer",
                     false,
-                    classLoader
-            );
+                    classLoader);
 
             Method focusMethod = unityPlayerClass.getDeclaredMethod(
-                    "windowFocusChanged",
-                    boolean.class
-            );
+                    "windowFocusChanged", boolean.class);
 
             hook(focusMethod).intercept(chain -> {
-
                 boolean hasFocus = (boolean) chain.getArg(0);
-
                 if (!hasFocus) {
-                    log(
-                            Log.WARN,
-                            "XposedPoco",
-                            "Unity focus LOST -> forcing TRUE: "
-                                    + packageName
-                    );
-
+                    log(Log.WARN, "XposedPoco",
+                            "Unity focus LOST -> forcing TRUE: " + packageName);
                     return chain.proceed(new Object[]{true});
                 }
-
                 return chain.proceed();
             });
 
-            log(
-                    Log.INFO,
-                    "XposedPoco",
-                    "UnityPlayer.windowFocusChanged hook installed: "
-                            + packageName
-            );
+            log(Log.INFO, "XposedPoco",
+                    "UnityPlayer.windowFocusChanged hook installed: " + packageName);
 
         } catch (Throwable t) {
-
-            unityFocusHookInstalled.set(false);
-
-            log(
-                    Log.ERROR,
-                    "XposedPoco",
-                    "Failed to install Unity focus hook: "
-                            + packageName + " " + t
-            );
+            log(Log.ERROR, "XposedPoco",
+                    "Failed to install Unity focus hook: " + packageName + " " + t);
         }
     }
-
 }
