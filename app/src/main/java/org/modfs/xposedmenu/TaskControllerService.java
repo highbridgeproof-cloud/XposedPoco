@@ -711,8 +711,21 @@ public class TaskControllerService extends Service {
     private void dispatchStandaloneDumps(String requestedPackage) {
         List<Bundle> dumpTasks = TaskCatalog.createDumpTasks(requestedPackage);
         if (dumpTasks.isEmpty()) {
-            sendStatus("No matching package for ClickableObjects dump");
+            sendStatus("Invalid package name for ClickableObjects dump");
             return;
+        }
+
+        // 明示指定されたパッケージはインストール済みであることを確認してから
+        // Agent登録許可リストへ追加する。Agent UID/package照合はregisterAgent側で行う。
+        if (requestedPackage != null && !requestedPackage.trim().isEmpty()) {
+            String target = requestedPackage.trim();
+            try {
+                getPackageManager().getApplicationInfo(target, 0);
+                addAllowedPackage(target);
+            } catch (android.content.pm.PackageManager.NameNotFoundException e) {
+                sendStatus("DUMP target package is not installed: " + target);
+                return;
+            }
         }
 
         int dispatched = 0;
