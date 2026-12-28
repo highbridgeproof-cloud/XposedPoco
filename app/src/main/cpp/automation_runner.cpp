@@ -401,7 +401,7 @@ void TickAutomationRunner() {
 
                 for (std::size_t j = 0; j < object.componentTypes.size(); ++j) {
                     if (j != 0) json += ',';
-                    json += "\\\"" + escapeJson(object.componentTypes[j]) + "\\"";
+                    json += "\"" + escapeJson(object.componentTypes[j]) + "\"";
                 }
                 json += "]}";
 
