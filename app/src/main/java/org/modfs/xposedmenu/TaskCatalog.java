@@ -72,6 +72,40 @@ public final class TaskCatalog {
         return tasks;
     }
 
+    /**
+     * DUMP専用タスク。packageNameがnull/空なら登録済み2アプリを対象にする。
+     */
+    public static List<Bundle> createDumpTasks(String packageName) {
+        List<Bundle> tasks = new ArrayList<>();
+
+        addDumpTask(tasks, packageName,
+                "com.shogunstudios.poikatsuhakkosusumukun", "dump_hakkosusumukun");
+        addDumpTask(tasks, packageName,
+                "com.shogunstudios.poikatsukinokonoko", "dump_kinokonoko");
+
+        return tasks;
+    }
+
+    private static void addDumpTask(
+            List<Bundle> tasks,
+            String requestedPackage,
+            String targetPackage,
+            String taskId
+    ) {
+        if (requestedPackage != null && !requestedPackage.isEmpty()
+                && !requestedPackage.equals(targetPackage)) {
+            return;
+        }
+
+        tasks.add(task(
+                taskId,
+                targetPackage,
+                120000,
+                waitMs(1000),
+                dumpClickables()
+        ));
+    }
+
     // ---------------------------------------------------------------------
     // Task definition
     // ---------------------------------------------------------------------
@@ -106,6 +140,10 @@ public final class TaskCatalog {
                 "type", "WAIT",
                 "durationMs", durationMs
         );
+    }
+
+    private static Step dumpClickables() {
+        return () -> jsonObject("type", "DUMP_CLICKABLES");
     }
 
     private static Step clickComponent(String componentType, String target) {
